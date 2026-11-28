@@ -29,8 +29,12 @@ _Avoid_: Tag, kategori, folder
 ### Scanner
 
 **Scanner**:
-Aturan bernama yang menyaring Emiten berdasarkan data pasar satu hari bursa. Aplikasi punya beberapa Scanner, dijalankan bersamaan, dan sebuah Emiten bisa lolos lebih dari satu.
+Aturan bernama yang menyaring Emiten berdasarkan data pasar satu hari bursa. Aplikasi punya beberapa Scanner, dijalankan bersamaan, dan sebuah Emiten bisa lolos lebih dari satu. Angka dalam definisi Scanner adalah Parameter Scanner bawaan.
 _Avoid_: Sinyal, preset, screener, filter
+
+**Parameter Scanner**:
+Angka yang menentukan aturan sebuah Scanner, misalnya jumlah hari atau ambang RVOL. Setiap Scanner punya nilai bawaan, dan setiap pengguna boleh mengubahnya untuk dirinya sendiri; Alert, Notifikasi, dan Probabilitas pengguna itu mengikuti parameternya.
+_Avoid_: Setting, preset, kriteria
 
 **Alert**:
 Catatan di aplikasi bahwa sebuah Emiten lolos sebuah Scanner pada hari bursa tertentu.
@@ -103,7 +107,7 @@ Beberapa Broker yang disusun seorang pengguna karena ia anggap bertindak untuk p
 _Avoid_: Afiliasi, grup bandar, institusi
 
 **Harga Rata-rata Broker**:
-Nilai transaksi bersih seorang Broker di sebuah Emiten selama 20 hari bursa terakhir dibagi lembar bersihnya, yaitu (nilai beli − nilai jual) ÷ (lembar beli − lembar jual). Bisa jauh dari harga pasar ketika beli dan jual hampir seimbang.
+Nilai transaksi bersih seorang Broker di sebuah Emiten selama sejumlah hari bursa terakhir (bawaan 20, bisa diubah per Scanner) dibagi lembar bersihnya, yaitu (nilai beli − nilai jual) ÷ (lembar beli − lembar jual). Bisa jauh dari harga pasar ketika beli dan jual hampir seimbang.
 _Avoid_: Avg broker, harga modal bandar
 
 **Broker Summary**:

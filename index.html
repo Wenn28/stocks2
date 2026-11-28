@@ -321,6 +321,25 @@
     </div>
   </div>
 
+  <!-- Modal: Parameter Scanner -->
+  <div class="modal-backdrop" id="paramsModal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="paramsTitle">
+      <div class="modal-head">
+        <div class="modal-title" id="paramsTitle">Atur Scanner</div>
+        <button class="modal-close" onclick="closeModals()" aria-label="Tutup">✕</button>
+      </div>
+      <form id="paramsForm">
+        <div id="paramsFields"></div>
+        <p class="muted-note" style="margin-top:10px;">Hanya berlaku untuk Anda. Probabilitas dihitung ulang dengan parameter baru.</p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary" id="paramsReset">Kembalikan bawaan</button>
+          <button type="button" class="btn btn-secondary" onclick="closeModals()">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="toast" id="toastEl"></div>
 
   <script src="./data.js"></script>

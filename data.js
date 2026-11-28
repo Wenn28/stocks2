@@ -95,80 +95,124 @@ function sampleFlow(ticker, bars) {
   return { asing, broker };
 }
 
-// Harga Rata-rata Broker: nilai bersih / lembar bersih selama 20 hari bursa sampai hari ke-i.
-function brokerAvgPrice(days, i) {
-  const w = days.slice(Math.max(0, i - 19), i + 1);
+// Harga Rata-rata Broker: nilai bersih / lembar bersih selama `days` hari bursa sampai hari ke-i.
+function brokerAvgPrice(days, i, n = 20) {
+  const w = days.slice(Math.max(0, i - n + 1), i + 1);
   const lots = sum(w.map((d) => d.lots));
   return lots === 0 ? null : sum(w.map((d) => d.value)) / lots;
 }
 
 const allSigns = (arr, sign) => arr.every((x) => Math.sign(x) === sign);
+const fmtP = (n) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
 
 // === SCANNER ===
-// test(ctx, i) -> false, true, atau { broker } untuk Scanner berbasis Broker.
+// params: nilai bawaan yang bisa diubah tiap pengguna (GLOSSARY). Batas max menjaga lookback <= BACKTEST_START.
+// test(ctx, i, p) -> false, true, atau { broker } untuk Scanner berbasis Broker.
 // sample: true bila memakai data contoh (probabilitas tidak dihitung).
+const pHari = (def, max, label = "Jumlah hari bursa") => ({ key: "hari", label, def, min: 1, max, step: 1 });
+const pAvg = { key: "avgHari", label: "Hari Harga Rata-rata Broker", def: 20, min: 1, max: 60, step: 1 };
+
 const SCANNERS = [
   {
-    id: "lonjakan", name: "Lonjakan Volume", rule: "RVOL ≥ 3,5 dan nilai transaksi ≥ Rp5 miliar",
-    test: ({ bars }, i) => (rvolAt(bars, i) ?? 0) >= 3.5 && bars[i].c * bars[i].v >= 5e9,
+    id: "lonjakan", name: "Lonjakan Volume",
+    params: [
+      { key: "rvol", label: "RVOL minimal", def: 3.5, min: 1, max: 20, step: 0.1 },
+      { key: "nilai", label: "Nilai transaksi minimal (Rp miliar)", def: 5, min: 0, max: 1000, step: 0.5 },
+    ],
+    rule: (p) => `RVOL ≥ ${fmtP(p.rvol)} dan nilai transaksi ≥ Rp${fmtP(p.nilai)} miliar`,
+    test: ({ bars }, i, p) => (rvolAt(bars, i) ?? 0) >= p.rvol && bars[i].c * bars[i].v >= p.nilai * 1e9,
   },
   {
-    id: "spring", name: "Spring", rule: "Tembus support 20 hari, lalu close kembali di atasnya",
-    test: ({ bars }, i) => {
-      if (i < 21) return false;
-      const sup = (k) => Math.min(...bars.slice(k - 20, k).map((b) => b.l));
+    id: "spring", name: "Spring",
+    params: [pHari(20, 40, "Hari range support")],
+    rule: (p) => `Tembus support ${p.hari} hari, lalu close kembali di atasnya`,
+    test: ({ bars }, i, p) => {
+      if (i < p.hari + 1) return false;
+      const sup = (k) => Math.min(...bars.slice(k - p.hari, k).map((b) => b.l));
       const s = sup(i), sPrev = sup(i - 1);
       return (bars[i].l < s && bars[i].c > s) || (bars[i - 1].c < sPrev && bars[i].c > sPrev);
     },
   },
   {
-    id: "sos", name: "Sign of Strength", rule: "Close tembus resistance 20 hari dengan RVOL ≥ 2",
-    test: ({ bars }, i) => i >= 20 && bars[i].c > Math.max(...bars.slice(i - 20, i).map((b) => b.h)) && (rvolAt(bars, i) ?? 0) >= 2,
+    id: "sos", name: "Sign of Strength",
+    params: [pHari(20, 40, "Hari range resistance"), { key: "rvol", label: "RVOL minimal", def: 2, min: 1, max: 20, step: 0.1 }],
+    rule: (p) => `Close tembus resistance ${p.hari} hari dengan RVOL ≥ ${fmtP(p.rvol)}`,
+    test: ({ bars }, i, p) => i >= p.hari && bars[i].c > Math.max(...bars.slice(i - p.hari, i).map((b) => b.h)) && (rvolAt(bars, i) ?? 0) >= p.rvol,
   },
   {
-    id: "wyckoff", name: "Wyckoff Akumulasi", rule: "Range 20 hari ≤ 20%, volume hari naik > hari turun",
-    test: ({ bars }, i) => {
-      if (i < 20) return false;
-      const w = bars.slice(i - 19, i + 1);
-      if (Math.max(...w.map((b) => b.h)) > 1.2 * Math.min(...w.map((b) => b.l))) return false;
+    id: "wyckoff", name: "Wyckoff Akumulasi",
+    params: [pHari(20, 40, "Hari sideways minimal"), { key: "range", label: "Range harga maksimal (%)", def: 20, min: 1, max: 100, step: 1 }],
+    rule: (p) => `Range ${p.hari} hari ≤ ${fmtP(p.range)}%, volume hari naik > hari turun`,
+    test: ({ bars }, i, p) => {
+      if (i < p.hari) return false;
+      const w = bars.slice(i - p.hari + 1, i + 1);
+      if (Math.max(...w.map((b) => b.h)) > (1 + p.range / 100) * Math.min(...w.map((b) => b.l))) return false;
       const up = [], dn = [];
-      w.forEach((b, k) => { const prev = bars[i - 19 + k - 1].c; (b.c > prev ? up : b.c < prev ? dn : []).push(b.v); });
+      w.forEach((b, k) => { const prev = bars[i - p.hari + k].c; (b.c > prev ? up : b.c < prev ? dn : []).push(b.v); });
       return up.length > 0 && dn.length > 0 && avg(up) > avg(dn);
     },
   },
   {
-    id: "akm_asing", name: "Akumulasi Asing", rule: "Net buy asing 3 hari bursa berturut-turut", sample: true,
-    test: ({ flow }, i) => i >= 2 && allSigns(flow.asing.slice(i - 2, i + 1), 1),
+    id: "akm_asing", name: "Akumulasi Asing", sample: true,
+    params: [pHari(3, 10, "Hari net buy berturut-turut")],
+    rule: (p) => `Net buy asing ${p.hari} hari bursa berturut-turut`,
+    test: ({ flow }, i, p) => i >= p.hari - 1 && allSigns(flow.asing.slice(i - p.hari + 1, i + 1), 1),
   },
   {
-    id: "dis_asing", name: "Distribusi Asing", rule: "Net sell asing 3 hari bursa berturut-turut", sample: true,
-    test: ({ flow }, i) => i >= 2 && allSigns(flow.asing.slice(i - 2, i + 1), -1),
+    id: "dis_asing", name: "Distribusi Asing", sample: true,
+    params: [pHari(3, 10, "Hari net sell berturut-turut")],
+    rule: (p) => `Net sell asing ${p.hari} hari bursa berturut-turut`,
+    test: ({ flow }, i, p) => i >= p.hari - 1 && allSigns(flow.asing.slice(i - p.hari + 1, i + 1), -1),
   },
   {
-    id: "akm_broker", name: "Akumulasi Broker", rule: "Satu Broker net buy 3 hari bursa berturut-turut", sample: true,
-    test: (ctx, i) => brokerWhere(ctx, i, (d) => i >= 2 && allSigns(d.slice(i - 2, i + 1).map((x) => x.lots), 1)),
+    id: "akm_broker", name: "Akumulasi Broker", sample: true,
+    params: [pHari(3, 10, "Hari net buy berturut-turut"), pAvg],
+    rule: (p) => `Satu Broker net buy ${p.hari} hari bursa berturut-turut`,
+    test: (ctx, i, p) => brokerWhere(ctx, i, (d) => i >= p.hari - 1 && allSigns(d.slice(i - p.hari + 1, i + 1).map((x) => x.lots), 1)),
   },
   {
-    id: "dis_broker", name: "Distribusi Broker", rule: "Satu Broker net sell 3 hari bursa berturut-turut", sample: true,
-    test: (ctx, i) => brokerWhere(ctx, i, (d) => i >= 2 && allSigns(d.slice(i - 2, i + 1).map((x) => x.lots), -1)),
+    id: "dis_broker", name: "Distribusi Broker", sample: true,
+    params: [pHari(3, 10, "Hari net sell berturut-turut"), pAvg],
+    rule: (p) => `Satu Broker net sell ${p.hari} hari bursa berturut-turut`,
+    test: (ctx, i, p) => brokerWhere(ctx, i, (d) => i >= p.hari - 1 && allSigns(d.slice(i - p.hari + 1, i + 1).map((x) => x.lots), -1)),
   },
-  {
-    id: "akm_pasif", name: "Akumulasi Pasif", rule: "Broker net buy ≥ 7 dari 10 hari, RVOL rata-rata < 1,5, harga bergerak < 5%", sample: true,
-    test: (ctx, i) => quiet(ctx, i) && brokerWhere(ctx, i, (d) => d.slice(i - 9, i + 1).filter((x) => x.lots > 0).length >= 7),
-  },
-  {
-    id: "dis_pasif", name: "Distribusi Pasif", rule: "Broker net sell ≥ 7 dari 10 hari, RVOL rata-rata < 1,5, harga bergerak < 5%", sample: true,
-    test: (ctx, i) => quiet(ctx, i) && brokerWhere(ctx, i, (d) => d.slice(i - 9, i + 1).filter((x) => x.lots < 0).length >= 7),
-  },
-  {
-    id: "beli_masif", name: "Beli Masif", rule: "Satu Broker net buy ≥ 20% Volume Harian", sample: true,
-    test: (ctx, i) => brokerWhere(ctx, i, (d) => d[i].lots >= 0.2 * ctx.bars[i].v),
-  },
-  {
-    id: "jual_masif", name: "Jual Masif", rule: "Satu Broker net sell ≥ 20% Volume Harian", sample: true,
-    test: (ctx, i) => brokerWhere(ctx, i, (d) => -d[i].lots >= 0.2 * ctx.bars[i].v),
-  },
+  ...["akm_pasif", "dis_pasif"].map((id) => {
+    const buy = id === "akm_pasif";
+    return {
+      id, name: buy ? "Akumulasi Pasif" : "Distribusi Pasif", sample: true,
+      params: [
+        pHari(10, 30, "Jendela hari"),
+        { key: "minHari", label: `Hari net ${buy ? "buy" : "sell"} minimal`, def: 7, min: 1, max: 30, step: 1 },
+        { key: "rvolMax", label: "RVOL rata-rata maksimal", def: 1.5, min: 0.1, max: 10, step: 0.1 },
+        { key: "gerak", label: "Pergerakan harga maksimal (%)", def: 5, min: 1, max: 50, step: 1 },
+        pAvg,
+      ],
+      rule: (p) => `Broker net ${buy ? "buy" : "sell"} ≥ ${p.minHari} dari ${p.hari} hari, RVOL rata-rata < ${fmtP(p.rvolMax)}, harga bergerak < ${fmtP(p.gerak)}%`,
+      test: (ctx, i, p) => quiet(ctx, i, p) && brokerWhere(ctx, i, (d) => d.slice(i - p.hari + 1, i + 1).filter((x) => (buy ? x.lots > 0 : x.lots < 0)).length >= p.minHari),
+    };
+  }),
+  ...["beli_masif", "jual_masif"].map((id) => {
+    const buy = id === "beli_masif";
+    return {
+      id, name: buy ? "Beli Masif" : "Jual Masif", sample: true,
+      params: [{ key: "persen", label: "Net minimal (% Volume Harian)", def: 20, min: 1, max: 100, step: 1 }, pAvg],
+      rule: (p) => `Satu Broker net ${buy ? "buy" : "sell"} ≥ ${fmtP(p.persen)}% Volume Harian`,
+      test: (ctx, i, p) => brokerWhere(ctx, i, (d) => (buy ? d[i].lots : -d[i].lots) >= (p.persen / 100) * ctx.bars[i].v),
+    };
+  }),
 ];
+
+// Parameter pengguna per Scanner (diisi app.js dari penyimpanan); kosong = bawaan.
+const SCANNER_PARAMS = {};
+
+// Bawaan digabung dengan nilai pengguna, dijepit ke batas min/max.
+function paramsOf(sc) {
+  const user = SCANNER_PARAMS[sc.id] || {};
+  return Object.fromEntries(sc.params.map((d) => {
+    const v = Number(user[d.key]);
+    return [d.key, Number.isFinite(v) ? Math.min(d.max, Math.max(d.min, v)) : d.def];
+  }));
+}
 
 // Broker pertama (lembar bersih hari itu terbesar) yang memenuhi syarat, atau false.
 function brokerWhere({ flow }, i, ok) {
@@ -178,13 +222,13 @@ function brokerWhere({ flow }, i, ok) {
   return { broker: hits[0][0] };
 }
 
-// 10 hari terakhir sepi: RVOL rata-rata < 1,5 dan harga bergerak < 5%.
-function quiet({ bars }, i) {
-  if (i < 30) return false;
+// Jendela hari terakhir sepi: RVOL rata-rata di bawah batas dan harga bergerak di bawah batas.
+function quiet({ bars }, i, p) {
+  if (i < p.hari + 20) return false;
   const r = [];
-  for (let k = i - 9; k <= i; k++) r.push(rvolAt(bars, k) ?? 0);
-  const closes = bars.slice(i - 9, i + 1).map((b) => b.c);
-  return avg(r) < 1.5 && Math.max(...closes) < 1.05 * Math.min(...closes);
+  for (let k = i - p.hari + 1; k <= i; k++) r.push(rvolAt(bars, k) ?? 0);
+  const closes = bars.slice(i - p.hari + 1, i + 1).map((b) => b.c);
+  return avg(r) < p.rvolMax && Math.max(...closes) < (1 + p.gerak / 100) * Math.min(...closes);
 }
 
 // === PROBABILITAS (statistik historis) ===
@@ -218,17 +262,21 @@ function evaluate(events, base) {
 }
 
 // Isi s.hits[k].prob untuk Scanner berbasis harga: coba per Emiten, lalu semua Emiten.
+const BACKTEST_START = 70; // hari pertama yang dinilai; cukup untuk lookback parameter terbesar (Pasif 30 hari + Baseline 20 Hari)
+
 function computeProbabilities(stocks) {
-  const all = stocks.flatMap((s) => s.bars.slice(40, -10).map((_, k) => ({ out: outcome(s.bars, k + 40) })));
+  const all = stocks.flatMap((s) => s.bars.slice(BACKTEST_START, -10).map((_, k) => ({ out: outcome(s.bars, k + BACKTEST_START) })));
   const base = all.length ? { up: rate(all, "up"), down: rate(all, "down") } : { up: 1, down: 1 };
   for (const sc of SCANNERS.filter((x) => !x.sample)) {
+    const p = paramsOf(sc);
     const perStock = new Map(stocks.map((s) => [s, []]));
     for (const s of stocks) {
+      if (s.bars.length < BACKTEST_START + 11) continue; // riwayat terlalu pendek (mis. baru IPO): tanpa kejadian
       const ctx = { bars: s.bars, flow: s.flow };
       // kejadian = hari pertama Scanner lolos; hari-hari lanjutan dari pola yang sama tidak dihitung ulang
-      let prev = !!sc.test(ctx, 39);
-      for (let i = 40; i < s.bars.length - 10; i++) {
-        const now = !!sc.test(ctx, i);
+      let prev = !!sc.test(ctx, BACKTEST_START - 1, p);
+      for (let i = BACKTEST_START; i < s.bars.length - 10; i++) {
+        const now = !!sc.test(ctx, i, p);
         if (now && !prev) perStock.get(s).push({ t: s.bars[i].t, out: outcome(s.bars, i) });
         prev = now;
       }
@@ -245,27 +293,39 @@ function computeProbabilities(stocks) {
   }
 }
 
+// Scanner yang diloloskan Emiten pada hari bursa terakhir, dengan parameter pengguna.
+function computeHits(bars, flow) {
+  const last = bars.length - 1, ctx = { bars, flow }, hits = [];
+  for (const sc of SCANNERS) {
+    const p = paramsOf(sc);
+    const r = sc.test(ctx, last, p);
+    if (!r) continue;
+    const hit = { id: sc.id, name: sc.name, sample: !!sc.sample };
+    if (r.broker) {
+      hit.broker = r.broker;
+      hit.brokerLots = flow.broker[r.broker][last].lots;
+      hit.avgPrice = brokerAvgPrice(flow.broker[r.broker], last, p.avgHari);
+      hit.avgHari = p.avgHari;
+    }
+    hits.push(hit);
+  }
+  return hits;
+}
+
+// Hitung ulang hits dan probabilitas semua Emiten setelah parameter berubah.
+function rescan(stocks) {
+  for (const s of stocks) s.hits = computeHits(s.bars, s.flow);
+  computeProbabilities(stocks);
+}
+
 // Gabungkan metadata + bar harian 2 tahun jadi baris Emiten untuk UI.
 function buildStock(meta, { meta: ym, bars }) {
   const n = bars.length, last = n - 1;
   const price = ym.regularMarketPrice ?? bars[last].c;
   const prev = bars[last - 1]?.c ?? price;
   const flow = sampleFlow(meta.ticker, bars);
-  const ctx = { bars, flow };
-  const hits = [];
-  for (const sc of SCANNERS) {
-    const r = sc.test(ctx, last);
-    if (!r) continue;
-    const hit = { id: sc.id, name: sc.name, sample: !!sc.sample };
-    if (r.broker) {
-      hit.broker = r.broker;
-      hit.brokerLots = flow.broker[r.broker][last].lots;
-      hit.avgPrice = brokerAvgPrice(flow.broker[r.broker], last);
-    }
-    hits.push(hit);
-  }
   return Object.assign(meta, {
-    bars, flow, hits,
+    bars, flow, hits: computeHits(bars, flow),
     price,
     chgPct: ym.regularMarketChangePercent ?? ((price - prev) / prev) * 100,
     volume: bars[last].v,
@@ -319,5 +379,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, buildStock, buildIhsg, brokerAvgPrice, computeProbabilities };
+  module.exports = { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, computeProbabilities };
 }

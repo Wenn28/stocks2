@@ -13,6 +13,7 @@ let state = {
   wlGroups: ["Umum"],
   wlGroupOf: {}, // kode Emiten -> nama Grup Watchlist; tanpa entri = "Umum"
   hiddenScanners: [],
+  scannerParams: {}, // id Scanner -> parameter pengguna; kosong = bawaan
   extraStocks: {},
 };
 
@@ -26,6 +27,8 @@ function loadState() {
     state.wlGroups = saved.wlGroups?.length ? saved.wlGroups : ["Umum"];
     state.wlGroupOf = saved.wlGroupOf || {};
     state.hiddenScanners = saved.hiddenScanners || [];
+    state.scannerParams = saved.scannerParams || {};
+    Object.assign(SCANNER_PARAMS, state.scannerParams);
     // hanya metadata; harga lama tidak dipakai sampai data baru termuat
     for (const s of Object.values(saved.extraStocks || {})) {
       state.extraStocks[s.ticker] = { ticker: s.ticker, name: s.name, avatarBg: "#2563EB" };
@@ -43,6 +46,7 @@ function saveState() {
       wlGroups: state.wlGroups,
       wlGroupOf: state.wlGroupOf,
       hiddenScanners: state.hiddenScanners,
+      scannerParams: state.scannerParams,
       extraStocks,
     }));
   } catch {}
@@ -457,7 +461,7 @@ function probHtml(sc, hit) {
 }
 
 function hitLabel(h) {
-  const broker = h.broker ? ` (${h.broker}, avg ${h.avgPrice == null ? "-" : fmtNum(h.avgPrice)})` : "";
+  const broker = h.broker ? ` (${h.broker}, avg ${h.avgHari} hari ${h.avgPrice == null ? "-" : fmtNum(h.avgPrice)})` : "";
   return `<span class="badge ${h.sample ? "badge-amber" : "badge-blue"}" title="${h.sample ? "Data contoh" : ""}">${h.name}${broker}</span>`;
 }
 
@@ -535,7 +539,7 @@ function renderStudioGrid() {
           const pos = r.chgPct >= 0;
           const inWl = state.watchlistTickers.includes(r.ticker);
           const metric = hit.broker
-            ? `<span class="tnum" style="font-weight:700;">${hit.broker} • avg ${hit.avgPrice == null ? "-" : fmtNum(hit.avgPrice)}</span><span class="muted-note tnum">net ${hit.brokerLots >= 0 ? "+" : ""}${fmtCompact(hit.brokerLots)} lbr</span>`
+            ? `<span class="tnum" style="font-weight:700;">${hit.broker} • avg ${hit.avgPrice == null ? "-" : fmtNum(hit.avgPrice)}</span><span class="muted-note">avg ${hit.avgHari} hari</span><span class="muted-note tnum">net ${hit.brokerLots >= 0 ? "+" : ""}${fmtCompact(hit.brokerLots)} lbr</span>`
             : `<span class="tnum" style="font-weight:700;">RVOL ${r.rvol == null ? "-" : fmtNum(r.rvol, 1)}</span><span class="muted-note tnum">${fmtCompact(r.volume)} lbr</span>`;
           return `<div class="studio-row">
             ${stockCell(r)}
@@ -550,11 +554,12 @@ function renderStudioGrid() {
       <div class="card-header">
         <div>
           <h3 style="font-size:15.5px;font-weight:700;">${sc.name}</h3>
-          <p style="font-size:11px;color:var(--text-3);margin-top:2px;">${sc.rule}</p>
+          <p style="font-size:11px;color:var(--text-3);margin-top:2px;">${sc.rule(paramsOf(sc))}${Object.keys(state.scannerParams[sc.id] || {}).length ? " (diubah)" : ""}</p>
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
           ${sc.sample ? `<span class="badge badge-amber">Data contoh</span>` : ""}
           <span class="badge badge-blue tnum">${rows.length} Emiten</span>
+          <button class="btn btn-secondary" style="height:26px;padding:0 10px;font-size:11px;" data-params="${sc.id}" aria-label="Atur parameter ${sc.name}">Atur</button>
         </div>
       </div>
       <div class="studio-subhead"><span>EMITEN</span><span style="text-align:center">${SCANNER_METRIC(sc)}</span><span style="text-align:right">HARGA</span><span style="text-align:right">PERUBAHAN</span><span></span></div>
@@ -563,7 +568,49 @@ function renderStudioGrid() {
     </div>`;
   }).join("");
   grid.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", () => toggleWatchlist(b.dataset.star)));
+  grid.querySelectorAll("[data-params]").forEach((b) => b.addEventListener("click", () => openParamsModal(b.dataset.params)));
 }
+
+// === PARAMETER SCANNER (per pengguna) ===
+let editingScanner = null;
+
+function openParamsModal(id) {
+  const sc = SCANNERS.find((x) => x.id === id);
+  editingScanner = sc;
+  const p = paramsOf(sc);
+  document.getElementById("paramsTitle").textContent = `Atur ${sc.name}`;
+  document.getElementById("paramsFields").innerHTML = sc.params.map((d) => `
+    <label class="field-lbl" for="param-${d.key}">${d.label} <span class="muted-note">(bawaan ${fmtP(d.def)}, ${fmtP(d.min)} sampai ${fmtP(d.max)})</span></label>
+    <input class="input tnum" id="param-${d.key}" name="${d.key}" type="number" min="${d.min}" max="${d.max}" step="${d.step}" value="${p[d.key]}" required />`).join("");
+  document.getElementById("paramsModal").classList.add("open");
+  document.getElementById(`param-${sc.params[0].key}`).focus();
+}
+
+function applyParams(values) {
+  if (values) state.scannerParams[editingScanner.id] = values;
+  else delete state.scannerParams[editingScanner.id];
+  for (const k in SCANNER_PARAMS) delete SCANNER_PARAMS[k];
+  Object.assign(SCANNER_PARAMS, state.scannerParams);
+  saveState();
+  rescan(getAllStocks());
+  closeModals();
+  renderStudioGrid();
+  renderDashScanner();
+  showToast(`${editingScanner.name}: ${values ? "parameter disimpan" : "kembali ke bawaan"}, probabilitas dihitung ulang`);
+}
+
+document.getElementById("paramsForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const values = {};
+  for (const d of editingScanner.params) {
+    const v = Number(e.target.elements[d.key].value);
+    if (!Number.isFinite(v) || v < d.min || v > d.max) { showToast(`${d.label} harus antara ${fmtP(d.min)} dan ${fmtP(d.max)}`); return; }
+    if (v !== d.def) values[d.key] = v;
+  }
+  applyParams(Object.keys(values).length ? values : null);
+});
+
+document.getElementById("paramsReset").addEventListener("click", () => applyParams(null));
 
 const SCANNER_METRIC = (sc) => (["akm_asing", "dis_asing", "lonjakan", "spring", "sos", "wyckoff"].includes(sc.id) ? "RVOL" : "BROKER");
 
