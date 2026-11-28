@@ -987,7 +987,7 @@ table.scanner-table {
   .studio-row, .studio-subhead { grid-template-columns: minmax(0, 1fr) 84px 62px 66px 28px; gap: 6px; }
   .mobile-nav {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     position: fixed;
     bottom: 0;
     left: 0;
@@ -1020,3 +1020,11 @@ table.scanner-table {
   .mnav-btn svg { width: 17px; height: 17px; }
   .toast { bottom: 80px; right: 14px; left: 14px; text-align: center; }
 }
+
+/* stocks2: sel bertumpuk, daftar Scanner, catatan kosong */
+.search-hit { width: 100%; background: none; border: none; border-bottom: 1px solid var(--border-subtle); color: inherit; font: inherit; text-align: left; }
+.stack-cell { display: flex; flex-direction: column; gap: 2px; }
+.hit-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.muted-note { font-size: 10.5px; color: var(--text-3); }
+.empty-note { padding: 24px 12px; text-align: center; color: var(--text-3); font-size: 12px; }
+.studio-row { row-gap: 6px; }

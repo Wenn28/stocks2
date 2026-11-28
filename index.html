@@ -38,34 +38,18 @@
           <span>Watchlist</span>
           <span class="nav-badge tnum" id="navWatchlistCount">8</span>
         </button>
-        <button class="nav-item" data-view="ihsg">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="16 7 21 7 21 12"/></svg>
-          <span>Grafik IHSG</span>
-        </button>
         <button class="nav-item" data-view="scanner">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
-          <span>Scanner Saham</span>
-          <span class="nav-badge green tnum" id="navScannerCount">5</span>
-        </button>
-        <button class="nav-item" data-view="portofolio">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-          <span>Portofolio</span>
+          <span>Scanner</span>
+          <span class="nav-badge green tnum" id="navScannerCount">0</span>
         </button>
       </nav>
 
       <div class="sidebar-widgets">
         <div class="market-status-card">
-          <div class="status-live"><span class="live-dot"></span> BEI • Yahoo, tertunda ~10 mnt</div>
+          <div class="status-live"><span class="live-dot"></span> Data pengembangan (Yahoo, lokal)</div>
           <div class="status-time tnum" id="sidebarClock"></div>
           <div class="status-time tnum" id="dataAsOf">Memuat data...</div>
-          <div class="status-row">
-            <span>Asing Net (simulasi)</span>
-            <strong class="tnum" style="color:var(--green)">+Rp 642,8 M</strong>
-          </div>
-          <div class="status-row">
-            <span>Market Cap (simulasi)</span>
-            <strong class="tnum">Rp 12.184 T</strong>
-          </div>
         </div>
 
         <div class="user-card">
@@ -118,15 +102,10 @@
             <span class="val tnum" id="topLq45Val">...</span>
             <span class="chg tnum" id="topLq45Chg"></span>
           </div>
-          <div class="ticker-pill">
-            <span class="lbl">USD/IDR</span>
-            <span class="val tnum" id="topUsdVal">...</span>
-            <span class="chg tnum" id="topUsdChg"></span>
-          </div>
         </div>
 
         <div class="topbar-actions">
-          <button class="sim-toggle on" id="simToggleBtn" title="Aktifkan/hentikan refresh data tiap 60 detik">
+          <button class="sim-toggle on" id="simToggleBtn" aria-pressed="true" title="Aktifkan/hentikan refresh data tiap 60 detik">
             <span class="live-dot" style="width:6px;height:6px;"></span>
             <span>Auto Refresh</span>
           </button>
@@ -202,10 +181,9 @@
               <div class="card">
                 <div class="card-header">
                   <div>
-                    <h3 style="font-size:16px;font-weight:700;">Scanner Saham IDX</h3>
-                    <p style="font-size:11px;color:var(--text-3);margin-top:2px;">Sinyal teknikal dari data harian Yahoo (tertunda)</p>
+                    <h3 style="font-size:16px;font-weight:700;">Scanner</h3>
+                    <p style="font-size:11px;color:var(--text-3);margin-top:2px;">Emiten yang lolos Scanner pada hari bursa terakhir</p>
                   </div>
-                  <button class="btn btn-secondary" style="height:30px;padding:0 12px;font-size:11px;" onclick="openScannerModal()">+ Buat Scanner</button>
                 </div>
 
                 <div class="scanner-tabs" id="dashScannerTabs"></div>
@@ -217,15 +195,16 @@
                         <th>Emiten</th>
                         <th class="right">Harga</th>
                         <th class="right">Perubahan</th>
-                        <th class="center">Vol Ratio</th>
-                        <th class="center">RSI (14)</th>
-                        <th>Sinyal Utama</th>
+                        <th>Volume</th>
+                        <th>Scanner</th>
+                        <th>Probabilitas</th>
                         <th class="center">Watch</th>
                       </tr>
                     </thead>
                     <tbody id="dashScannerBody"></tbody>
                   </table>
                 </div>
+                <p class="muted-note" style="margin-top:10px;">Probabilitas adalah statistik historis, bukan rekomendasi beli atau jual. Data asing dan broker adalah data contoh sampai lisensi IDX tersedia.</p>
               </div>
             </div>
 
@@ -248,23 +227,6 @@
               </div>
 
               <div class="wl-list" id="wlListContainer"></div>
-
-              <div class="breadth-box">
-                <div class="breadth-head">
-                  <strong style="color:var(--text);">Market Breadth BEI</strong>
-                  <span class="badge badge-amber">Simulasi</span>
-                </div>
-                <div class="breadth-bar">
-                  <div style="width:47%;background:var(--green);"></div>
-                  <div style="width:23%;background:#475569;"></div>
-                  <div style="width:30%;background:var(--red);"></div>
-                </div>
-                <div class="breadth-legend tnum">
-                  <span class="dot-lbl" style="color:var(--green);"><i style="background:var(--green);"></i> 342 Naik</span>
-                  <span class="dot-lbl" style="color:var(--text-2);"><i style="background:#64748B;"></i> 168 Stagnan</span>
-                  <span class="dot-lbl" style="color:var(--red);"><i style="background:var(--red);"></i> 215 Turun</span>
-                </div>
-              </div>
             </aside>
           </div>
         </section>
@@ -273,15 +235,8 @@
         <section class="view-section" id="view-scanner">
           <div class="criteria-bar">
             <div class="criteria-chips">
-              <strong style="font-size:12px;margin-right:4px;">Kriteria Aktif:</strong>
-              <button class="filter-chip active" data-filter="price200">Harga ≥ Rp 200</button>
-              <button class="filter-chip active" data-filter="val10b">Nilai ≥ Rp 10 M/hari</button>
-              <button class="filter-chip active" data-filter="vol15">Vol Ratio ≥ 1,5x</button>
-                            <button class="filter-chip" data-filter="syariah">Saham Syariah (ISSI)</button>
-            </div>
-            <div style="display:flex;gap:8px;">
-              <button class="btn btn-secondary" style="height:28px;padding:0 12px;font-size:11px;" onclick="resetStudioFilters()">Reset</button>
-              <button class="btn btn-primary" style="height:28px;padding:0 12px;font-size:11px;" onclick="openScannerModal()">+ Simpan Preset</button>
+              <strong style="font-size:12px;margin-right:4px;">Tampilkan:</strong>
+              <span id="scannerToggles" style="display:contents;"></span>
             </div>
           </div>
 
@@ -294,7 +249,7 @@
             <div class="card-header">
               <div>
                 <h2 style="font-size:18px;font-weight:700;">Manajer Watchlist BEI</h2>
-                <p style="font-size:11.5px;color:var(--text-3);margin-top:2px;">Pantau daftar saham pilihan Anda lengkap dengan tren 10 hari &amp; grup kustom</p>
+                <p style="font-size:11.5px;color:var(--text-3);margin-top:2px;">Pantau Emiten pilihan Anda, dengan tren 10 hari dan Grup Watchlist buatan sendiri</p>
               </div>
               <button class="btn btn-primary" onclick="openAddModal()">+ Tambah Emiten</button>
             </div>
@@ -308,59 +263,11 @@
                     <th class="center">Tren 10 Hari</th>
                     <th class="right">Harga (Rp)</th>
                     <th class="right">Perubahan</th>
-                    <th class="center">RSI (14)</th>
+                    <th class="center">RVOL</th>
                     <th class="center">Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="wlFullTableBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- VIEW 4: GRAFIK IHSG FULL -->
-        <section class="view-section" id="view-ihsg">
-          <div class="card">
-            <div class="card-header">
-              <div class="ihsg-title-row">
-                <span class="badge badge-blue">IHSG COMPOSITE</span>
-                <h2 style="font-size:17px;font-weight:700;">Analisis Indeks &amp; Sektor BEI</h2>
-              </div>
-              <span class="badge badge-amber">Simulasi</span>
-            </div>
-            <p style="font-size:12px;color:var(--text-2);margin-top:8px;">Gunakan tampilan Dashboard untuk melihat grafik IHSG berdampingan dengan Watchlist &amp; Scanner, atau lihat contoh tampilan indeks sektoral di bawah ini. Angka sektoral adalah simulasi: Yahoo tidak menyediakan indeks sektoral BEI.</p>
-            <div class="kpi-grid" style="margin-top:16px;">
-              <div class="kpi-card"><div class="k">IDX Finance (IDXFIN)</div><div class="v tnum">1.524,18</div><div class="s tnum" style="color:var(--green)">+1,64% • Sektor Terkuat</div></div>
-              <div class="kpi-card"><div class="k">IDX Infrastructure (IDXINFRA)</div><div class="v tnum">1.688,42</div><div class="s tnum" style="color:var(--green)">+2,38% • Top Mover BREN</div></div>
-              <div class="kpi-card"><div class="k">IDX Energy (IDXENERGY)</div><div class="v tnum">2.614,90</div><div class="s tnum" style="color:var(--green)">+1,25% • ADRO, PGAS</div></div>
-              <div class="kpi-card"><div class="k">IDX Technology (IDXTECH)</div><div class="v tnum">3.942,10</div><div class="s tnum" style="color:var(--red)">-0,84% • GOTO -2,86%</div></div>
-            </div>
-            <button class="btn btn-primary" onclick="switchView('dashboard')">Buka Grafik IHSG Interaktif di Dashboard</button>
-          </div>
-        </section>
-
-        <!-- VIEW 5: PORTOFOLIO -->
-        <section class="view-section" id="view-portofolio">
-          <p style="font-size:12px;color:var(--text-2);margin-bottom:12px;"><span class="badge badge-amber">Simulasi</span> Semua angka di halaman ini adalah contoh, belum tersambung ke akun sekuritas.</p>
-          <div class="kpi-grid">
-            <div class="kpi-card"><div class="k">Total Nilai Portofolio</div><div class="v tnum">Rp 428.500.000</div><div class="s tnum" style="color:var(--green)">+Rp 18.420.000 (+4,49%)</div></div>
-            <div class="kpi-card"><div class="k">Keuntungan Hari Ini</div><div class="v tnum" style="color:var(--green)">+Rp 6.840.000</div><div class="s tnum" style="color:var(--green)">+1,62% vs Kemarin</div></div>
-            <div class="kpi-card"><div class="k">Buying Power (RDN)</div><div class="v tnum">Rp 74.250.000</div><div class="s" style="color:var(--text-3)">Siap Eksekusi</div></div>
-            <div class="kpi-card"><div class="k">Emiten Dimiliki</div><div class="v tnum">5 Saham</div><div class="s" style="color:var(--blue-light)">4 Profit • 1 Floating Loss</div></div>
-          </div>
-          <div class="card">
-            <h3 style="font-size:15px;font-weight:700;">Ringkasan Posisi Saham Aktif <span class="badge badge-amber">Simulasi</span></h3>
-            <div class="table-wrap">
-              <table class="scanner-table">
-                <thead>
-                  <tr><th>Emiten</th><th class="right">Lot</th><th class="right">Avg Price</th><th class="right">Market Price</th><th class="right">Unrealized P/L</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td><div class="stock-cell"><div class="avatar-circle" style="background:#1D4ED8">BB</div><div><div class="stock-ticker">BBCA</div><div class="stock-name">Bank Central Asia</div></div></div></td><td class="tnum" style="text-align:right">120</td><td class="tnum" style="text-align:right">9.850</td><td class="tnum" style="text-align:right;font-weight:700">10.250</td><td class="tnum" style="text-align:right;color:var(--green);font-weight:700">+Rp 4.800.000 (+4,06%)</td></tr>
-                  <tr><td><div class="stock-cell"><div class="avatar-circle" style="background:#D97706">BR</div><div><div class="stock-ticker">BREN</div><div class="stock-name">Barito Renewables</div></div></div></td><td class="tnum" style="text-align:right">90</td><td class="tnum" style="text-align:right">7.125</td><td class="tnum" style="text-align:right;font-weight:700">7.850</td><td class="tnum" style="text-align:right;color:var(--green);font-weight:700">+Rp 6.525.000 (+10,18%)</td></tr>
-                  <tr><td><div class="stock-cell"><div class="avatar-circle" style="background:#2563EB">BM</div><div><div class="stock-ticker">BMRI</div><div class="stock-name">Bank Mandiri</div></div></div></td><td class="tnum" style="text-align:right">150</td><td class="tnum" style="text-align:right">6.350</td><td class="tnum" style="text-align:right;font-weight:700">6.675</td><td class="tnum" style="text-align:right;color:var(--green);font-weight:700">+Rp 4.875.000 (+5,12%)</td></tr>
-                  <tr><td><div class="stock-cell"><div class="avatar-circle" style="background:#DC2626">TL</div><div><div class="stock-ticker">TLKM</div><div class="stock-name">Telkom Indonesia</div></div></div></td><td class="tnum" style="text-align:right">180</td><td class="tnum" style="text-align:right">2.990</td><td class="tnum" style="text-align:right;font-weight:700">2.910</td><td class="tnum" style="text-align:right;color:var(--red);font-weight:700">-Rp 1.440.000 (-2,68%)</td></tr>
-                </tbody>
               </table>
             </div>
           </div>
@@ -382,10 +289,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
         <span>Scanner</span>
       </button>
-      <button class="mnav-btn" data-view="portofolio">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-        <span>Portofolio</span>
-      </button>
     </nav>
   </div>
 
@@ -393,8 +296,8 @@
   <div class="modal-backdrop" id="addWatchlistModal">
     <div class="modal">
       <div class="modal-head">
-        <div class="modal-title">+ Tambah Saham ke Watchlist</div>
-        <button class="modal-close" onclick="closeModals()">✕</button>
+        <div class="modal-title">+ Tambah Emiten ke Watchlist</div>
+        <button class="modal-close" onclick="closeModals()" aria-label="Tutup">✕</button>
       </div>
       <label class="field-lbl">Pilih Cepat Emiten Populer BEI</label>
       <div class="quick-picks" id="quickPickContainer"></div>
@@ -402,51 +305,17 @@
       <form id="customWatchlistForm">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <div>
-            <label class="field-lbl" for="customTicker">Atau Input Kode Saham</label>
+            <label class="field-lbl" for="customTicker">Atau Input Kode Emiten</label>
             <input class="input" id="customTicker" placeholder="Kode (BBNI)" maxlength="4" style="text-transform:uppercase;" required />
           </div>
           <div>
             <label class="field-lbl" for="customGroup">Grup Watchlist</label>
-            <select class="input" id="customGroup">
-              <option value="Blue Chip">Blue Chip</option>
-              <option value="Swing">Swing</option>
-              <option value="Dividen">Dividen</option>
-            </select>
+            <select class="input" id="customGroup"></select>
           </div>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
           <button type="button" class="btn btn-secondary" onclick="closeModals()">Batal</button>
           <button type="submit" class="btn btn-primary">Simpan ke Watchlist</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Modal: Buat Scanner Kustom -->
-  <div class="modal-backdrop" id="addScannerModal">
-    <div class="modal">
-      <div class="modal-head">
-        <div class="modal-title">+ Buat Preset Scanner Baru</div>
-        <button class="modal-close" onclick="closeModals()">✕</button>
-      </div>
-      <form id="customScannerForm">
-        <label class="field-lbl">Nama Scanner</label>
-        <input class="input" id="scanNameInput" placeholder="Contoh: Saham Akumulasi Kuat" required />
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div>
-            <label class="field-lbl">Min Volume Ratio (x)</label>
-            <input class="input tnum" id="scanMinVol" type="number" step="0.1" value="1.8" min="0.5" max="10" required />
-          </div>
-          <div>
-            <label class="field-lbl">Max RSI (14)</label>
-            <input class="input tnum" id="scanMaxRsi" type="number" step="1" value="65" min="10" max="95" required />
-          </div>
-        </div>
-        <label class="field-lbl">Min Perubahan Hari Ini (%)</label>
-        <input class="input tnum" id="scanMinChg" type="number" step="0.5" value="1.0" required />
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
-          <button type="button" class="btn btn-secondary" onclick="closeModals()">Batal</button>
-          <button type="submit" class="btn btn-primary">Jalankan &amp; Simpan</button>
         </div>
       </form>
     </div>

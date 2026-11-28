@@ -6,7 +6,7 @@ const { extname, join, resolve, sep } = require('node:path');
 const root = __dirname;
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 const port = Number(process.env.PORT) || 8080;
-const RANGES = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y', 'ytd']);
+const RANGES = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y', '2y', 'ytd']);
 const INTERVALS = new Set(['5m', '15m', '30m', '1d', '1wk']);
 const cache = new Map(); // url -> {at, body}; 60 detik supaya refresh berulang tidak kena 429
 
