@@ -1,0 +1,8 @@
+{
+  "name": "stocks2",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node selftest.js"
+  }
+}
