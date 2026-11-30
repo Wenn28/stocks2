@@ -31,7 +31,7 @@ function loadState() {
     Object.assign(SCANNER_PARAMS, state.scannerParams);
     // hanya metadata; harga lama tidak dipakai sampai data baru termuat
     for (const s of Object.values(saved.extraStocks || {})) {
-      state.extraStocks[s.ticker] = { ticker: s.ticker, name: s.name, avatarBg: "#2563EB" };
+      state.extraStocks[s.ticker] = { ticker: s.ticker, name: s.name };
     }
   } catch {
     state.watchlistTickers = [...DEFAULT_WL_TICKERS];
@@ -144,7 +144,7 @@ function renderIHSGChart(hoverIdx = null) {
     const val = minV + ((maxV - minV) * (4 - g)) / 4;
     const gy = toY(val);
     html += `<line x1="${padL}" y1="${gy}" x2="${padL + plotW}" y2="${gy}" stroke="#1D2638" stroke-width="1" stroke-dasharray="3 4"/>`;
-    html += `<text x="${W - 8}" y="${gy + 3.5}" text-anchor="end" fill="#64748B" font-size="10" font-family="Inter,sans-serif">${fmtNum(Math.round(val))}</text>`;
+    html += `<text x="${W - 8}" y="${gy + 3.5}" text-anchor="end" fill="#8391A6" font-size="10" font-family="system-ui,sans-serif">${fmtNum(Math.round(val))}</text>`;
   }
 
   // Prev close dashed line + badge
@@ -206,7 +206,7 @@ function renderIHSGChart(hoverIdx = null) {
   const shownLabels = isNarrow ? ds.labels.filter((_, i) => i % 2 === 0 || i === ds.labels.length - 1) : ds.labels;
   shownLabels.forEach((lbl, idx) => {
     const lx = +(padL + (idx / Math.max(1, shownLabels.length - 1)) * (plotW - 30)).toFixed(1);
-    html += `<text x="${lx}" y="${H - 6}" fill="#64748B" font-size="${isNarrow ? 9.5 : 10}">${lbl}</text>`;
+    html += `<text x="${lx}" y="${H - 6}" fill="#8391A6" font-size="${isNarrow ? 9.5 : 10}">${lbl}</text>`;
   });
 
   svg.innerHTML = html;
@@ -260,6 +260,16 @@ svgEl.addEventListener("mousemove", (e) => {
   renderIHSGChart(idx);
 });
 svgEl.addEventListener("mouseleave", () => renderIHSGChart(null));
+// Keyboard: panah kiri/kanan menggeser crosshair, mulai dari titik terakhir.
+let kbIdx = null;
+svgEl.addEventListener("keydown", (e) => {
+  const ds = IHSG_DATASETS[state.tf];
+  if (!ds || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+  e.preventDefault();
+  kbIdx = Math.max(0, Math.min(ds.series.length - 1, (kbIdx ?? ds.series.length) + (e.key === "ArrowRight" ? 1 : -1)));
+  renderIHSGChart(kbIdx);
+});
+svgEl.addEventListener("blur", () => { kbIdx = null; renderIHSGChart(null); });
 window.addEventListener("resize", () => renderIHSGChart(null));
 
 document.querySelectorAll("#tfButtons .pill-btn").forEach((btn) => {
@@ -279,7 +289,9 @@ document.querySelectorAll("#modeButtons .pill-btn").forEach((btn) => {
 
 document.getElementById("toggleMa20Btn").addEventListener("click", () => {
   state.showMa20 = !state.showMa20;
-  document.getElementById("toggleMa20Btn").classList.toggle("off", !state.showMa20);
+  const btn = document.getElementById("toggleMa20Btn");
+  btn.classList.toggle("off", !state.showMa20);
+  btn.setAttribute("aria-pressed", state.showMa20);
   renderIHSGChart(null);
 });
 
@@ -369,7 +381,7 @@ function renderWatchlist() {
   listEl.innerHTML = items.map((item) => {
     const pos = item.chgPct >= 0;
     return `<div class="wl-row ${state.selectedTicker === item.ticker ? "selected" : ""}" role="button" tabindex="0" data-ticker="${item.ticker}">
-      <div class="avatar-circle" style="background:${item.avatarBg};width:34px;height:34px;" aria-hidden="true">${item.ticker.slice(0, 2)}</div>
+      <div class="avatar-circle" style="width:34px;height:34px;" aria-hidden="true">${item.ticker.slice(0, 2)}</div>
       <div class="wl-info">
         <div class="wl-ticker-line"><strong style="font-size:13.5px;">${item.ticker}</strong></div>
         <div class="stock-name" style="max-width:120px;">${esc(item.name)}</div>
@@ -412,7 +424,7 @@ function renderFullWatchlist() {
 }
 
 function stockCell(s, size = 30) {
-  return `<div class="stock-cell"><div class="avatar-circle" style="background:${s.avatarBg};width:${size}px;height:${size}px;" aria-hidden="true">${s.ticker.slice(0, 2)}</div><div><div class="stock-ticker">${s.ticker}</div><div class="stock-name">${esc(s.name)}</div></div></div>`;
+  return `<div class="stock-cell"><div class="avatar-circle" style="width:${size}px;height:${size}px;" aria-hidden="true">${s.ticker.slice(0, 2)}</div><div><div class="stock-ticker">${s.ticker}</div><div class="stock-name">${esc(s.name)}</div></div></div>`;
 }
 
 function selectWatchStock(ticker) {
@@ -618,35 +630,81 @@ const SCANNER_METRIC = (sc) => (["akm_asing", "dis_asing", "lonjakan", "spring",
 const searchInput = document.getElementById("globalSearch");
 const searchDrop = document.getElementById("searchDropdown");
 
-searchInput.addEventListener("input", () => {
-  const q = searchInput.value.trim().toUpperCase();
-  if (!q) { searchDrop.classList.remove("open"); return; }
-  const hits = getAllStocks().filter((s) => s.ticker.includes(q) || s.name.toUpperCase().includes(q)).slice(0, 6);
-  if (hits.length === 0) {
-    searchDrop.innerHTML = `<div style="padding:12px;color:var(--text-3);font-size:12px;">Emiten "${esc(q)}" tidak ditemukan.</div>`;
-  } else {
-    searchDrop.innerHTML = hits.map((h) => {
-      const inWl = state.watchlistTickers.includes(h.ticker);
-      return `<button type="button" class="search-hit" data-hit="${h.ticker}">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <div class="avatar-circle" style="background:${h.avatarBg};width:26px;height:26px;font-size:9.5px;" aria-hidden="true">${h.ticker.slice(0, 2)}</div>
-          <div><strong style="font-size:12.5px;">${h.ticker}</strong> <span style="color:var(--text-3);font-size:11px;">${esc(h.name)}</span></div>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="tnum" style="font-weight:700;">${fmtNum(h.price)}</span>
-          <span class="badge ${h.chgPct >= 0 ? "badge-green" : "badge-red"} tnum">${fmtPct(h.chgPct)}</span>
-          <span class="badge ${inWl ? "badge-amber" : "badge-blue"}">${inWl ? "★ Di Watchlist" : "+ Watch"}</span>
-        </div>
-      </button>`;
-    }).join("");
-    searchDrop.querySelectorAll("[data-hit]").forEach((b) => b.addEventListener("click", () => {
-      toggleWatchlist(b.dataset.hit);
-      searchDrop.classList.remove("open");
-      searchInput.value = "";
-    }));
+// Ambil Emiten dari Yahoo bila belum termuat. true bila berhasil.
+async function loadTicker(ticker) {
+  if (findStock(ticker)) return true;
+  try {
+    const meta = { ticker, name: ticker };
+    buildStock(meta, await fetchChart(`${ticker}.JK`, "2y", "1d"));
+    state.extraStocks[ticker] = meta;
+    computeProbabilities(getAllStocks());
+    return true;
+  } catch {
+    showToast(`${ticker} tidak ditemukan di Yahoo`);
+    return false;
   }
-  searchDrop.classList.add("open");
+}
+
+const searchNote = (msg) => `<div class="muted-note" style="padding:10px 12px;font-size:11.5px;">${msg}</div>`;
+let searchSeq = 0, searchTimer = null;
+
+// Hasil lokal langsung; hasil Yahoo (semua Emiten BEI) menyusul setelah jeda ketik 300 ms.
+searchInput.addEventListener("input", () => {
+  const raw = searchInput.value.trim(), q = raw.toUpperCase();
+  clearTimeout(searchTimer);
+  const seq = ++searchSeq;
+  if (!q) { searchDrop.classList.remove("open"); return; }
+  const local = getAllStocks().filter((s) => s.ticker.includes(q) || s.name.toUpperCase().includes(q)).slice(0, 6);
+  renderSearch(q, local, raw.length >= 2 ? null : []);
+  if (raw.length < 2) return;
+  searchTimer = setTimeout(async () => {
+    let remote;
+    try {
+      const r = await fetch(`/api/search?q=${encodeURIComponent(raw)}`);
+      if (!r.ok) throw new Error();
+      remote = await r.json();
+    } catch {
+      remote = "error";
+    }
+    if (seq === searchSeq) renderSearch(q, local, remote);
+  }, 300);
 });
+
+// remote: null = sedang mencari, "error" = gagal, array = hasil Yahoo.
+function renderSearch(q, local, remote) {
+  const known = new Set(local.map((s) => s.ticker));
+  const extra = Array.isArray(remote) ? remote.filter((x) => !known.has(x.ticker)).slice(0, 6) : [];
+  extra.forEach((x) => known.add(x.ticker));
+  // Yahoo Search lemah untuk potongan kode; kode 4 huruf persis tetap bisa dicoba langsung.
+  if (/^[A-Z]{4}$/.test(q) && !known.has(q)) extra.push({ ticker: q, name: "Coba ambil dari Yahoo" });
+  const row = (ticker, name, right) => `<button type="button" class="search-hit" data-hit="${ticker}">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <div class="avatar-circle" style="width:26px;height:26px;font-size:9.5px;" aria-hidden="true">${ticker.slice(0, 2)}</div>
+        <div><strong style="font-size:12.5px;">${ticker}</strong> <span style="color:var(--text-3);font-size:11px;">${esc(name)}</span></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">${right}</div>
+    </button>`;
+  let html = local.map((h) => {
+    const inWl = state.watchlistTickers.includes(h.ticker);
+    return row(h.ticker, h.name, `<span class="tnum" style="font-weight:700;">${fmtNum(h.price)}</span>
+      <span class="badge ${h.chgPct >= 0 ? "badge-green" : "badge-red"} tnum">${fmtPct(h.chgPct)}</span>
+      <span class="badge ${inWl ? "badge-amber" : "badge-blue"}">${inWl ? "★ Di Watchlist" : "+ Watch"}</span>`);
+  }).join("");
+  html += extra.map((x) => row(x.ticker, x.name, `<span class="badge badge-blue">+ Watch</span>`)).join("");
+  if (remote === null) html += searchNote("Mencari di Yahoo Finance...");
+  else if (remote === "error") html += searchNote("Pencarian Yahoo gagal. Ketik kode 4 huruf untuk menambah langsung.");
+  else if (!html) html = searchNote(`Emiten "${esc(q)}" tidak ditemukan di BEI.`);
+  searchDrop.innerHTML = html;
+  searchDrop.querySelectorAll("[data-hit]").forEach((b) => b.addEventListener("click", async () => {
+    const t = b.dataset.hit;
+    searchDrop.classList.remove("open");
+    searchInput.value = "";
+    if (findStock(t)) return toggleWatchlist(t);
+    showToast(`Mengambil ${t} dari Yahoo...`);
+    if (await loadTicker(t) && !state.watchlistTickers.includes(t)) toggleWatchlist(t);
+  }));
+  searchDrop.classList.add("open");
+}
 
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".search-wrap")) searchDrop.classList.remove("open");
@@ -693,24 +751,12 @@ document.getElementById("customWatchlistForm").addEventListener("submit", async 
   const group = document.getElementById("customGroup").value;
   if (!/^[A-Z]{4}$/.test(ticker)) { showToast("Kode Emiten harus 4 huruf, mis. BBNI"); return; }
   const submitBtn = e.target.querySelector("[type=submit]");
-  if (!findStock(ticker)) {
-    submitBtn.disabled = true;
-    submitBtn.textContent = "Mengambil data...";
-    const meta = { ticker, name: ticker, avatarBg: "#2563EB" };
-    try {
-      const chart = await fetchChart(`${ticker}.JK`, "2y", "1d");
-      meta.name = chart.meta.shortName || ticker;
-      buildStock(meta, chart);
-      state.extraStocks[ticker] = meta;
-      computeProbabilities(getAllStocks());
-    } catch {
-      showToast(`${ticker} tidak ditemukan`);
-      return;
-    } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = "Simpan ke Watchlist";
-    }
-  }
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Mengambil data...";
+  const ok = await loadTicker(ticker);
+  submitBtn.disabled = false;
+  submitBtn.textContent = "Simpan ke Watchlist";
+  if (!ok) return;
   if (!state.watchlistTickers.includes(ticker)) toggleWatchlist(ticker, group);
   else moveToGroup(ticker, group);
   closeModals();

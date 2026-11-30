@@ -57,6 +57,8 @@ assert.strictEqual(brokerAvgPrice([{ lots: 100, value: 10000 }, { lots: 100, val
 const s = buildStock({ ticker: 'TEST' }, { meta: { regularMarketPrice: 100, regularMarketTime: 1 }, bars: surge });
 assert.ok(s.hits.some((h) => h.id === 'lonjakan'));
 assert.strictEqual(Math.round(s.rvol), 60000);
+assert.strictEqual(s.name, 'TEST', 'tanpa nama Yahoo: kode Emiten');
+assert.strictEqual(buildStock({ ticker: 'X' }, { meta: { shortName: 'Bank X Tbk', regularMarketPrice: 1, regularMarketTime: 1 }, bars: surge }).name, 'Bank X Tbk');
 SCANNER_PARAMS.lonjakan = { nilai: 100 }; // Rp100 miliar, di atas nilai transaksi Rp6 miliar
 rescan([s]);
 assert.ok(!s.hits.some((h) => h.id === 'lonjakan'), 'rescan memakai parameter baru');

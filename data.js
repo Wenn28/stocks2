@@ -1,27 +1,11 @@
-// === DATA PASAR (PENGEMBANGAN) ===
-// Harga dan volume: Yahoo Finance lewat /api/chart, hanya untuk pengembangan lokal (ADR 0002).
-// Data asing dan broker: DATA CONTOH buatan generator di bawah, sampai lisensi IDX ada.
-// shortcut: universe 18 Emiten, bukan semua Emiten tercatat; ganti dengan daftar IDX saat data berlisensi tersedia
+// === DATA PASAR ===
+// Harga dan volume: Yahoo Finance lewat /api/chart (ADR 0003).
+// Data asing dan broker: DATA CONTOH buatan generator di bawah, sampai sumber Sectors dipasang (ADR 0003).
+// shortcut: universe 18 Emiten, bukan semua Emiten tercatat; ganti dengan daftar IDX dari Sectors
+// Nama Emiten diambil dari Yahoo saat data termuat (buildStock).
 const IDX_UNIVERSE = [
-  { ticker: "BBCA", name: "Bank Central Asia", avatarBg: "#1D4ED8" },
-  { ticker: "BBRI", name: "Bank Rakyat Indonesia", avatarBg: "#0284C7" },
-  { ticker: "BMRI", name: "Bank Mandiri", avatarBg: "#2563EB" },
-  { ticker: "TLKM", name: "Telkom Indonesia", avatarBg: "#DC2626" },
-  { ticker: "ASII", name: "Astra International", avatarBg: "#0D9488" },
-  { ticker: "BREN", name: "Barito Renewables", avatarBg: "#D97706" },
-  { ticker: "GOTO", name: "GoTo Gojek Tokopedia", avatarBg: "#059669" },
-  { ticker: "ANTM", name: "Aneka Tambang", avatarBg: "#7C3AED" },
-  { ticker: "AMMN", name: "Amman Mineral", avatarBg: "#0891B2" },
-  { ticker: "ADRO", name: "Alamtri Resources", avatarBg: "#059669" },
-  { ticker: "PGAS", name: "Perusahaan Gas Negara", avatarBg: "#4F46E5" },
-  { ticker: "PTRO", name: "Petrosea", avatarBg: "#0D9488" },
-  { ticker: "CUAN", name: "Petrindo Jaya Kreasi", avatarBg: "#2563EB" },
-  { ticker: "UNVR", name: "Unilever Indonesia", avatarBg: "#4F46E5" },
-  { ticker: "ICBP", name: "Indofood CBP", avatarBg: "#059669" },
-  { ticker: "KLBF", name: "Kalbe Farma", avatarBg: "#0891B2" },
-  { ticker: "MDKA", name: "Merdeka Copper Gold", avatarBg: "#D97706" },
-  { ticker: "BBNI", name: "Bank Negara Indonesia", avatarBg: "#EA580C" },
-];
+  "BBCA", "BBRI", "BMRI", "TLKM", "ASII", "BREN", "GOTO", "ANTM", "AMMN", "ADRO", "PGAS", "PTRO", "CUAN", "UNVR", "ICBP", "KLBF", "MDKA", "BBNI",
+].map((ticker) => ({ ticker, name: ticker }));
 
 const DEFAULT_WL_TICKERS = ["BBCA", "BBRI", "BMRI", "TLKM", "ASII", "BREN", "GOTO", "ANTM"];
 
@@ -325,6 +309,7 @@ function buildStock(meta, { meta: ym, bars }) {
   const prev = bars[last - 1]?.c ?? price;
   const flow = sampleFlow(meta.ticker, bars);
   return Object.assign(meta, {
+    name: ym.shortName || ym.longName || meta.name || meta.ticker,
     bars, flow, hits: computeHits(bars, flow),
     price,
     chgPct: ym.regularMarketChangePercent ?? ((price - prev) / prev) * 100,
