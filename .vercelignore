@@ -1,0 +1,7 @@
+# Hanya halaman dan fungsi api/ yang diunggah; docs, selftest, server lokal tetap privat.
+/*
+!index.html
+!app.js
+!data.js
+!styles.css
+!api

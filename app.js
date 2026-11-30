@@ -105,7 +105,7 @@ function renderIHSGChart(hoverIdx = null) {
   if (!ds) {
     const W = Math.max(320, Math.round(box.clientWidth || 744)), H = Math.max(180, Math.round(box.clientHeight || 276));
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    const msg = state.ihsgError ? `Gagal memuat IHSG: ${state.ihsgError}` : "Memuat data IHSG...";
+    const msg = state.ihsgError ? `Gagal memuat IHSG: ${esc(state.ihsgError)}` : "Memuat data IHSG...";
     svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#94A3B8" font-size="12">${msg}</text>`;
     tt.style.display = "none";
     return;
@@ -771,7 +771,7 @@ state.loadError = null;
 function dataStatusHtml() {
   if (getAllStocks().length) return "";
   if (state.loading) return "Memuat data pasar...";
-  return `Gagal memuat data pasar (${state.loadError || "tidak ada data"}). <button class="btn btn-secondary" style="height:26px;padding:0 10px;font-size:11px;margin-left:6px;" onclick="refreshAll()">Coba lagi</button>`;
+  return `Gagal memuat data pasar (${esc(state.loadError || "tidak ada data")}). <button class="btn btn-secondary" style="margin-left:6px;" onclick="refreshAll()">Coba lagi</button>`;
 }
 
 const fmtTime = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "long" });

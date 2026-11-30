@@ -23,7 +23,12 @@ const IHSG_DATASETS = {}; // diisi loadIhsg(tf)
 async function fetchChart(symbol, range, interval) {
   const r = await fetch(`/api/chart?s=${encodeURIComponent(symbol)}&range=${range}&interval=${interval}`);
   if (!r.ok) throw new Error(`${symbol}: HTTP ${r.status}`);
-  const res = (await r.json()).chart?.result?.[0];
+  return parseChart(symbol, await r.json());
+}
+
+// JSON chart Yahoo -> {meta, bars}; diekspor supaya bisa dipakai di Node (selftest, nanti bot Telegram).
+function parseChart(symbol, json) {
+  const res = json.chart?.result?.[0];
   if (!res?.timestamp) throw new Error(`${symbol}: data kosong`);
   const q = res.indicators.quote[0];
   const bars = res.timestamp
@@ -364,5 +369,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, computeProbabilities };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, computeProbabilities };
 }
