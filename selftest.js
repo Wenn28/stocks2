@@ -1,6 +1,6 @@
-// Cek kecil untuk perhitungan di data.js. Jalankan: npm test
+// Cek kecil untuk perhitungan di public/data.js. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice } = require('./data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice } = require('./public/data.js');
 
 // Baseline 20 Hari: buang 2 tertinggi dan 2 terendah dari 20 nilai
 assert.strictEqual(trimmedMean([1000, 1000, ...Array(16).fill(10), 0, 0]), 10);

@@ -1,12 +1,12 @@
 // Server lokal: file statis + proxy Yahoo Finance (browser tidak bisa fetch Yahoo langsung karena CORS).
-// Online, peran ini diambil Vercel: file statis + fungsi di api/ (lihat .vercelignore).
+// Online, peran ini diambil Vercel: public/ sebagai file statis + fungsi di api/ (lihat vercel.json).
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const { extname, join } = require('node:path');
 const { chart, search } = require('./api/_yahoo.js');
 
-const root = __dirname;
-const PUBLIC = new Set(['index.html', 'app.js', 'data.js', 'styles.css']);
+const root = join(__dirname, 'public');
+const PUBLIC = new Set(['index.html', 'app.js', 'data.js', 'styles.css']); // sama dengan isi public/
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 const port = Number(process.env.PORT) || 8080;
 
