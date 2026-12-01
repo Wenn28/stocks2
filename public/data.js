@@ -91,7 +91,18 @@ function brokerAvgPrice(days, i, n = 20) {
   return lots === 0 ? null : sum(w.map((d) => d.value)) / lots;
 }
 
-const allSigns = (arr, sign) => arr.every((x) => Math.sign(x) === sign);
+// Broker Summary n hari bursa terakhir: maks 3 Broker net buy dan 3 net sell, urut nilai bersih, plus net asing.
+function brokerSummary({ flow }, n) {
+  const last = flow.asing.length - 1, from = Math.max(0, last - n + 1);
+  const rows = Object.entries(flow.broker).map(([code, d]) => {
+    const w = d.slice(from, last + 1);
+    return { code, lots: sum(w.map((x) => x.lots)), value: sum(w.map((x) => x.value)), avg: brokerAvgPrice(d, last, n) };
+  });
+  const top = (sign) => rows.filter((r) => Math.sign(r.lots) === sign).sort((a, b) => sign * (b.value - a.value)).slice(0, 3);
+  return { buy: top(1), sell: top(-1), asing: sum(flow.asing.slice(from, last + 1)) };
+}
+
+const allSigns = (arr, sign) =>arr.every((x) => Math.sign(x) === sign);
 const fmtP = (n) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
 
 // === SCANNER ===
@@ -369,5 +380,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, computeProbabilities };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, computeProbabilities };
 }

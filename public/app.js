@@ -535,15 +535,132 @@ function renderFullWatchlist() {
 }
 
 function stockCell(s, size = 30) {
-  return `<div class="stock-cell"><div class="avatar-circle" style="width:${size}px;height:${size}px;" aria-hidden="true">${s.ticker.slice(0, 2)}</div><div><div class="stock-ticker">${s.ticker}</div><div class="stock-name">${esc(s.name)}</div></div></div>`;
+  return `<button type="button" class="stock-cell stock-link" data-detail="${s.ticker}" aria-label="Detail ${s.ticker}, ${esc(s.name)}"><span class="avatar-circle" style="width:${size}px;height:${size}px;" aria-hidden="true">${s.ticker.slice(0, 2)}</span><span><span class="stock-ticker">${s.ticker}</span><span class="stock-name">${esc(s.name)}</span></span></button>`;
 }
 
 function selectWatchStock(ticker) {
   state.selectedTicker = ticker;
-  const st = findStock(ticker);
   renderWatchlist();
-  if (st) showToast(`${st.ticker}: Rp ${fmtNum(st.price)} (${fmtPct(st.chgPct)}) • RVOL ${st.rvol == null ? "-" : fmtNum(st.rvol, 1)}`);
+  openDetail(ticker);
 }
+
+// === DRAWER DETAIL EMITEN ===
+const DETAIL_PERIODS = [[1, "Hari ini"], [5, "5 hari"], [20, "20 hari"]];
+const fmtDay = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", weekday: "long", day: "numeric", month: "long", year: "numeric" });
+const drawerEl = document.getElementById("detailDrawer");
+const detailBody = document.getElementById("detailBody");
+let detailOpener = null;
+state.detailTicker = null;
+state.detailPeriod = 1;
+
+const signed = (n, f) => `${n >= 0 ? "+" : "−"}${f(Math.abs(n))}`;
+const rp = (n) => `Rp${fmtCompact(n)}`;
+
+function brokerRows(rows, color, max, emptyMsg) {
+  if (!rows.length) return `<p class="muted-note" style="padding:8px 0;">${emptyMsg}</p>`;
+  return rows.map((r) => `<div class="broker-row">
+      <div class="top"><strong>${r.code}</strong><strong class="tnum" style="color:${color}">${signed(r.value, rp)}</strong></div>
+      <div class="broker-bar"><span style="width:${Math.max(2, (Math.abs(r.value) / max) * 100)}%;background:${color};"></span></div>
+      <div class="top muted-note tnum"><span>${signed(r.lots, fmtCompact)} lbr</span><span>avg ${r.avg == null ? "-" : fmtNum(r.avg)}</span></div>
+    </div>`).join("");
+}
+
+function renderDetail() {
+  // render ulang (refresh 60 detik, ganti periode) tidak boleh membuang fokus keyboard
+  const keep = detailBody.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const s = findStock(state.detailTicker);
+  if (!s) {
+    detailBody.innerHTML = `<h2 class="detail-title" id="detailTitle">${esc(state.detailTicker)}</h2>
+      <div class="empty-note">${dataStatusHtml() || "Data Emiten ini belum termuat."}</div>`;
+    return;
+  }
+  const last = s.bars[s.bars.length - 1], pos = s.chgPct >= 0;
+  const inWl = state.watchlistTickers.includes(s.ticker);
+  const hits = s.hits.filter((h) => !state.hiddenScanners.includes(h.id));
+  const n = state.detailPeriod, bs = brokerSummary(s, n);
+  const max = Math.max(1, ...[...bs.buy, ...bs.sell].map((r) => Math.abs(r.value)));
+  const stat = (k, v) => `<div><div class="k">${k}</div><div class="v tnum">${v}</div></div>`;
+
+  detailBody.innerHTML = `
+    <div class="detail-head">
+      <span class="avatar-circle" style="width:40px;height:40px;" aria-hidden="true">${s.ticker.slice(0, 2)}</span>
+      <div style="min-width:0;">
+        <h2 class="detail-title" id="detailTitle">${s.ticker}</h2>
+        <div class="stock-name" style="max-width:220px;">${esc(s.name)}</div>
+      </div>
+      <div class="detail-price">
+        <div class="v tnum">Rp${fmtNum(s.price)}</div>
+        <span class="badge ${pos ? "badge-green" : "badge-red"} tnum">${fmtPct(s.chgPct)}</span>
+      </div>
+    </div>
+    <div><button class="btn ${inWl ? "btn-secondary" : "btn-primary"}" data-focus="star" data-detail-star aria-pressed="${inWl}">${inWl ? "★ Di Watchlist (klik untuk hapus)" : "☆ Tambah ke Watchlist"}</button></div>
+
+    <section class="card detail-section">
+      <h3>Hari bursa terakhir</h3>
+      <p class="muted-note">${fmtDay.format(last.t)}</p>
+      <div class="detail-stats">
+        ${stat("Open", fmtNum(last.o))}${stat("High", fmtNum(last.h))}${stat("Low", fmtNum(last.l))}
+        ${stat("Volume", `${fmtCompact(s.volume)} lbr`)}${stat("RVOL", s.rvol == null ? "-" : fmtNum(s.rvol, 1))}${stat("Nilai transaksi", rp(s.value))}
+      </div>
+    </section>
+
+    <section class="card detail-section">
+      <h3>Scanner yang diloloskan</h3>
+      ${hits.length ? hits.map((h) => `<div class="detail-hit">${hitLabel(h)}<div class="stack-cell">${probHtml(SCANNERS.find((x) => x.id === h.id), h)}</div></div>`).join("")
+        : `<p class="muted-note" style="margin-top:8px;">Tidak lolos Scanner mana pun pada hari bursa terakhir.</p>`}
+      <p class="muted-note" style="margin-top:8px;">${DISCLAIMER}</p>
+    </section>
+
+    <section class="card detail-section">
+      <div class="card-header"><h3>Broker Summary</h3><span class="badge badge-amber">Data contoh</span></div>
+      <div class="period-tabs" role="group" aria-label="Periode Broker Summary">
+        ${DETAIL_PERIODS.map(([d, label]) => `<button class="pill-tab ${n === d ? "active" : ""}" data-period="${d}" data-focus="p${d}" aria-pressed="${n === d}">${label}</button>`).join("")}
+      </div>
+      <div class="broker-cols">
+        <div><h4 style="color:var(--green)">Net buy terbesar</h4>${brokerRows(bs.buy, "var(--green)", max, "Tidak ada Broker net buy pada periode ini.")}</div>
+        <div><h4 style="color:var(--red)">Net sell terbesar</h4>${brokerRows(bs.sell, "var(--red)", max, "Tidak ada Broker net sell pada periode ini.")}</div>
+      </div>
+      <p class="tnum" style="font-size:12px;margin-top:10px;">Net asing: <strong style="color:${bs.asing >= 0 ? "var(--green)" : "var(--red)"}">${signed(bs.asing, fmtCompact)} lbr</strong></p>
+      <p class="muted-note" style="margin-top:6px;">Data Broker dan asing masih data contoh sampai sumber Sectors dipasang. avg = Harga Rata-rata Broker selama periode ini.</p>
+    </section>`;
+  if (keep) detailBody.querySelector(`[data-focus="${keep}"]`)?.focus();
+}
+
+function openDetail(ticker) {
+  if (!findStock(ticker)) return;
+  if (!state.detailTicker) detailOpener = document.activeElement;
+  state.detailTicker = ticker;
+  renderDetail();
+  document.getElementById("detailBackdrop").hidden = false;
+  drawerEl.hidden = false;
+  document.querySelector(".app-shell").inert = true; // Tab tetap di dalam drawer
+  document.body.style.overflow = "hidden";
+  document.getElementById("detailClose").focus();
+}
+
+function closeDetail() {
+  if (!state.detailTicker) return;
+  state.detailTicker = null;
+  document.getElementById("detailBackdrop").hidden = true;
+  drawerEl.hidden = true;
+  document.querySelector(".app-shell").inert = false;
+  document.body.style.overflow = "";
+  // pembuka bisa sudah dirender ulang (mis. setelah tombol Watchlist); cari baris Emiten yang sama
+  const back = detailOpener?.isConnected ? detailOpener : document.querySelector(`[data-detail="${detailOpener?.dataset.detail || detailOpener?.dataset.ticker}"], .wl-row[data-ticker="${detailOpener?.dataset.ticker}"]`);
+  back?.focus();
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-detail]");
+  if (t) openDetail(t.dataset.detail);
+});
+document.getElementById("detailBackdrop").addEventListener("click", closeDetail);
+document.getElementById("detailClose").addEventListener("click", closeDetail);
+drawerEl.addEventListener("click", (e) => {
+  const p = e.target.closest("[data-period]");
+  if (p) { state.detailPeriod = Number(p.dataset.period); renderDetail(); }
+  if (e.target.closest("[data-detail-star]")) toggleWatchlist(state.detailTicker);
+});
 
 function toggleWatchlist(ticker, group = "Umum") {
   const idx = state.watchlistTickers.indexOf(ticker);
@@ -561,6 +678,7 @@ function toggleWatchlist(ticker, group = "Umum") {
   renderDashScanner();
   if (state.view === "scanner") renderStudioGrid();
   if (state.view === "watchlist") renderFullWatchlist();
+  if (state.detailTicker) renderDetail();
 }
 
 document.getElementById("wlSortSelect").addEventListener("change", (e) => {
@@ -827,6 +945,7 @@ document.addEventListener("keydown", (e) => {
     searchInput.focus();
   } else if (e.key === "Escape") {
     closeModals();
+    closeDetail();
     searchDrop.classList.remove("open");
   }
 });
@@ -928,6 +1047,7 @@ async function refreshAll() {
   renderDashScanner();
   if (state.view === "scanner") renderStudioGrid();
   if (state.view === "watchlist") renderFullWatchlist();
+  if (state.detailTicker) renderDetail();
   refreshing = false;
 }
 

@@ -1,6 +1,17 @@
 // Cek kecil untuk perhitungan di public/data.js. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice } = require('./public/data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary } = require('./public/data.js');
+
+// Broker Summary 2 hari terakhir: net buy dan net sell terpisah, urut nilai bersih, avg = nilai bersih / lembar bersih
+{
+  const d = (lots, value) => ({ lots, value });
+  const flow = { asing: [5, -2, 1], broker: { AA: [d(10, 1000), d(10, 1200), d(0, 0)], BB: [d(-5, -500), d(-5, -500), d(0, 0)], CC: [d(0, 0), d(1, 90), d(1, 110)] } };
+  const bs = brokerSummary({ flow }, 2);
+  assert.deepStrictEqual(bs.buy.map((r) => r.code), ['AA', 'CC']);
+  assert.strictEqual(bs.buy[0].avg, 120);
+  assert.deepStrictEqual(bs.sell.map((r) => r.code), ['BB']);
+  assert.strictEqual(bs.asing, -1);
+}
 
 // Baseline 20 Hari: buang 2 tertinggi dan 2 terendah dari 20 nilai
 assert.strictEqual(trimmedMean([1000, 1000, ...Array(16).fill(10), 0, 0]), 10);
