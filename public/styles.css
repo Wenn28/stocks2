@@ -969,7 +969,7 @@ table.scanner-table {
   .studio-row, .studio-subhead { grid-template-columns: minmax(0, 1fr) 84px 62px 66px 28px; gap: 6px; }
   .mobile-nav {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     position: fixed;
     bottom: 0;
     left: 0;
@@ -1088,3 +1088,6 @@ a.btn { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Scanner Mava: aturan Scanner terpilih di atas tabel */
+.mava-rule { margin-top: 12px; font-size: 12px; color: var(--text-2); line-height: 1.5; }

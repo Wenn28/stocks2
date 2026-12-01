@@ -39,6 +39,10 @@
           <span>Scanner</span>
           <span class="nav-badge green tnum" id="navScannerCount"></span>
         </button>
+        <button class="nav-item" data-view="mava">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+          <span>Scanner Mava</span>
+        </button>
       </nav>
 
       <div class="sidebar-widgets">
@@ -239,6 +243,36 @@
           <div class="studio-grid" id="studioGrid"></div>
         </section>
 
+        <!-- VIEW: SCANNER MAVA -->
+        <section class="view-section" id="view-mava">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 style="font-size:18px;font-weight:700;">Scanner Mava</h2>
+                <p style="font-size:11.5px;color:var(--text-3);margin-top:2px;">Aturan Scanner MAVA yang bisa dihitung dari harga dan volume harian. Pilih satu untuk melihat Emiten yang lolos.</p>
+              </div>
+            </div>
+            <div class="scanner-tabs" id="mavaTabs"></div>
+            <p class="mava-rule" id="mavaRule"></p>
+            <div class="table-wrap">
+              <table class="scanner-table">
+                <thead>
+                  <tr>
+                    <th>Emiten</th>
+                    <th class="right">Harga</th>
+                    <th class="right">Perubahan</th>
+                    <th>Ukuran Scanner</th>
+                    <th class="center">Watch</th>
+                  </tr>
+                </thead>
+                <tbody id="mavaBody"></tbody>
+              </table>
+            </div>
+            <p class="muted-note" style="margin-top:10px;">BM (Big Money) di sini = candle hijau dengan nilai transaksi ≥ 5× rata-rata 20 hari sebelumnya. Ini perkiraan: ambang asli MAVA ada di server MAVA dan tidak dipublikasikan. SAV = Low hari BM. Hasil Scanner bukan rekomendasi beli atau jual.</p>
+            <p class="muted-note" style="margin-top:6px;">Belum ditampilkan karena butuh data server MAVA atau data fundamental dan kepemilikan: #2 Gold Think, #3 BM Excellent, #10 BUY Berulang, #14 Volume Inequality, #18 Order Block, #19 Trend BUY, #21 Chart Pattern, #22 Fibo Golden, #23 sampai #29, #31 Underwriter.</p>
+          </div>
+        </section>
+
         <!-- VIEW 3: WATCHLIST FULL PAGE -->
         <section class="view-section" id="view-watchlist">
           <div class="card">
@@ -285,6 +319,10 @@
       <button class="mnav-btn" data-view="scanner">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
         <span>Scanner</span>
+      </button>
+      <button class="mnav-btn" data-view="mava">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+        <span>Mava</span>
       </button>
     </nav>
   </div>

@@ -1,6 +1,6 @@
 // Cek kecil untuk perhitungan di public/data.js. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary } = require('./public/data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, computeMava } = require('./public/data.js');
 
 // Broker Summary 2 hari terakhir: net buy dan net sell terpisah, urut nilai bersih, avg = nilai bersih / lembar bersih
 {
@@ -169,3 +169,19 @@ assert.strictEqual(webhookSecret(), null, 'tanpa token tidak ada rahasia yang bi
   assert.strictEqual((await asBrowser('GET')).status, 404);
   console.log('selftest OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// Scanner MAVA: BM = candle hijau nilai >= 5x rata-rata 20 hari; SAV = Low hari BM; close < SAV = TBM
+{
+  const day = (c, v, o = c) => ({ t: 0, o, h: Math.max(o, c) * 1.01, l: Math.min(o, c) * 0.99, c, v });
+  const base = Array.from({ length: 40 }, () => day(100, 1e7)); // nilai Rp1 miliar per hari
+  const bmDay = { t: 0, o: 100, h: 106, l: 99, c: 105, v: 1e8 }; // nilai Rp10,5 miliar, SAV 99
+  const ids = (bars) => computeMava(bars).map((h) => h.id);
+  assert.ok(ids([...base, bmDay]).includes('fca_jump'), 'nilai melompat 1 digit');
+  const quiet = [...base, bmDay, day(104, 3e6), day(104, 3e6)]; // Vol% 3, nilai Rp312 juta
+  assert.ok(ids(quiet).includes('under20_bm'));
+  assert.ok(ids(quiet).includes('days_after_bm'));
+  const broken = [...quiet, day(98, 3e6)]; // close di bawah SAV 99
+  assert.ok(!ids(broken).includes('under20_bm'), 'TBM tidak lolos #1');
+  assert.match(computeMava(broken).find((h) => h.id === 'days_after_bm').txt, /TBM/);
+  assert.ok(!ids([...base, day(104, 3e6)]).includes('days_after_bm'), 'tanpa BM');
+}
