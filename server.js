@@ -14,6 +14,8 @@ createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   if (u.pathname === '/api/chart') return chart(u.searchParams, res);
   if (u.pathname === '/api/search') return search(u.searchParams, res);
+  // butuh Redis di .env (node --env-file=.env server.js); webhook Telegram hanya bisa di Vercel
+  if (u.pathname === '/api/sync') return require('./api/sync.js')(req, res);
   const name = u.pathname === '/' ? 'index.html' : u.pathname.slice(1);
   // hanya file halaman yang dilayani; docs, selftest, package.json, .git tetap privat
   if (!PUBLIC.has(name)) {

@@ -1008,6 +1008,26 @@ table.scanner-table {
 .stack-cell { display: flex; flex-direction: column; gap: 2px; }
 .hit-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .muted-note { font-size: 10.5px; color: var(--text-3); }
+/* Panel Telegram di Watchlist: subcard tenang, aksi di kanan; turun ke bawah teks di layar sempit */
+.tg-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding: 12px 14px;
+  background: var(--bg-subcard);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+.tg-text { flex: 1 1 260px; color: var(--text-2); font-size: 12px; }
+.tg-text strong { color: var(--text); }
+.tg-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+a.btn { text-decoration: none; }
+.btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn:disabled:active { transform: none; }
+
 .empty-note { padding: 24px 12px; text-align: center; color: var(--text-3); font-size: 12px; }
 .studio-row { row-gap: 6px; }
 

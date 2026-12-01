@@ -50,6 +50,117 @@ function saveState() {
       extraStocks,
     }));
   } catch {}
+  if (tgState.key) {
+    clearTimeout(tgSyncTimer);
+    tgSyncTimer = setTimeout(() => tgRequest("PUT").catch(() => {}), 1000); // beberapa perubahan beruntun = satu kiriman
+  }
+}
+
+// === TELEGRAM (Notifikasi) ===
+// Akun = kunci acak per browser. Server hanya menyimpan hash-nya bersama Watchlist dan Parameter Scanner.
+const TG_BOT = "Stocks2Plus_bot";
+const TG_STORE_KEY = "stocks2_tg";
+const tgState = { key: null, status: "none", link: "", error: "" }; // status: none | busy | waiting | linked | error
+let tgSyncTimer = null, tgPollTimer = null;
+
+try { tgState.key = localStorage.getItem(TG_STORE_KEY); } catch {}
+
+async function tgRequest(method) {
+  const r = await fetch("/api/sync", {
+    method,
+    headers: { "X-Sync-Key": tgState.key, "Content-Type": "application/json" },
+    body: method === "PUT" || method === "POST"
+      ? JSON.stringify({ tickers: state.watchlistTickers, params: state.scannerParams, hidden: state.hiddenScanners })
+      : undefined,
+  });
+  if (r.status === 404) { tgForget(); return { linked: false }; } // akun di server sudah tidak ada
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+function tgForget() {
+  tgState.key = null;
+  tgState.status = "none";
+  clearInterval(tgPollTimer);
+  try { localStorage.removeItem(TG_STORE_KEY); } catch {}
+  renderTelegram();
+}
+
+async function tgConnect() {
+  tgState.status = "busy";
+  renderTelegram();
+  try {
+    if (!tgState.key) {
+      tgState.key = crypto.randomUUID();
+      localStorage.setItem(TG_STORE_KEY, tgState.key);
+    }
+    const { code, linked } = await tgRequest("POST");
+    if (linked) { tgState.status = "linked"; renderTelegram(); return; }
+    tgState.link = `https://t.me/${TG_BOT}?start=${code}`;
+    tgState.status = "waiting";
+    // cek tiap 4 detik selama 10 menit (umur kode) sampai pengguna menekan Start
+    const until = Date.now() + 600_000;
+    clearInterval(tgPollTimer);
+    tgPollTimer = setInterval(async () => {
+      if (Date.now() > until) { clearInterval(tgPollTimer); tgState.status = "none"; renderTelegram(); return; }
+      try {
+        if ((await tgRequest("GET")).linked) { clearInterval(tgPollTimer); tgState.status = "linked"; renderTelegram(); }
+      } catch {}
+    }, 4000);
+  } catch (e) {
+    tgState.status = "error";
+    tgState.error = e.message;
+  }
+  renderTelegram();
+}
+
+async function tgDisconnect() {
+  tgState.status = "busy";
+  renderTelegram();
+  try {
+    await tgRequest("DELETE");
+    tgForget();
+  } catch (e) {
+    tgState.status = "error";
+    tgState.error = e.message;
+    renderTelegram();
+  }
+}
+
+async function tgInit() {
+  if (!tgState.key) return renderTelegram();
+  tgState.status = "busy";
+  renderTelegram();
+  try {
+    const { linked } = await tgRequest("GET");
+    if (tgState.key) tgState.status = linked ? "linked" : "none";
+  } catch (e) {
+    tgState.status = "error";
+    tgState.error = e.message;
+  }
+  renderTelegram();
+}
+
+function renderTelegram() {
+  const el = document.getElementById("tgPanel");
+  const s = tgState.status;
+  const text = {
+    none: "Terima Notifikasi Alert Emiten di Watchlist ini lewat Telegram, tiap hari bursa sekitar pukul 17.00 WIB.",
+    busy: "Menghubungi server...",
+    waiting: `Buka Telegram dan tekan <strong>Start</strong> di @${TG_BOT}. Link berlaku 10 menit, halaman ini berubah sendiri setelah terhubung.`,
+    linked: "Terhubung ke Telegram. Notifikasi mengikuti Watchlist dan Parameter Scanner di browser ini. Scanner berbasis data contoh tidak dikirim.",
+    error: `Gagal menghubungi server (${esc(tgState.error)}).`,
+  }[s];
+  const actions = {
+    none: `<button class="btn btn-secondary" onclick="tgConnect()">Hubungkan Telegram</button>`,
+    busy: `<button class="btn btn-secondary" disabled>Hubungkan Telegram</button>`,
+    waiting: `<a class="btn btn-primary" href="${esc(tgState.link)}" target="_blank" rel="noopener">Buka Telegram</a>
+      <button class="btn btn-secondary" onclick="tgDisconnect()">Batal</button>`,
+    linked: `<button class="btn btn-secondary" onclick="tgDisconnect()">Putuskan Telegram</button>`,
+    error: `<button class="btn btn-secondary" onclick="${tgState.key ? "tgInit()" : "tgConnect()"}">Coba lagi</button>`,
+  }[s];
+  el.innerHTML = `<p class="tg-text">${text}</p><div class="tg-actions">${actions}</div>`;
 }
 
 // Hanya Emiten yang datanya sudah termuat.
@@ -852,5 +963,6 @@ const initialView = new URLSearchParams(window.location.search).get("view") || w
 if (["dashboard", "watchlist", "scanner"].includes(initialView)) switchView(initialView);
 renderIHSGChart(null);
 refreshAll();
+tgInit();
 tickMarket();
 setInterval(tickMarket, 1000);
