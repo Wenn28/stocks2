@@ -85,17 +85,6 @@ input, select { font-family: inherit; color: inherit; }
   margin-bottom: 14px;
 }
 
-.brand-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #3B82F6 0%, #1D4ED8 100%);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28);
-}
-
 .brand-title { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
 
 .nav-label {
@@ -195,32 +184,6 @@ input, select { font-family: inherit; color: inherit; }
 .status-row { display: flex; justify-content: space-between; align-items: center; margin-top: 7px; font-size: 10.5px; }
 .status-row span:first-child { color: var(--text-3); }
 .status-row strong { font-weight: 700; font-size: 11px; }
-
-.user-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  padding: 10px;
-}
-
-.user-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: var(--blue-btn);
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  font-weight: 700;
-  color: #fff;
-  flex-shrink: 0;
-}
-
-.user-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
-.user-role { font-size: 10.5px; color: var(--text-3); }
 
 /* Main Column */
 .main-column {
@@ -366,27 +329,6 @@ input, select { font-family: inherit; color: inherit; }
 }
 .btn-secondary:hover { background: var(--bg-elevated-2); }
 
-.btn-icon {
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  background: var(--bg-card);
-  border: 1px solid var(--border-card);
-  border-radius: 9px;
-  color: var(--text-2);
-  position: relative;
-}
-.btn-icon:hover { background: var(--bg-elevated); color: var(--text); }
-.notif-dot {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--red);
-  border: 1.5px solid var(--bg-card);
-}
 
 .sim-toggle {
   height: 34px;
@@ -768,7 +710,7 @@ table.scanner-table {
   display: none;
   place-items: center;
 }
-.wl-row:hover .wl-remove { display: grid; }
+.wl-row:hover .wl-remove, .wl-row:focus-within .wl-remove { display: grid; }
 .wl-remove:hover { background: var(--red-pill); color: var(--red-bright); }
 
 /* Breadth Box */
@@ -1083,6 +1025,13 @@ a.btn { text-decoration: none; }
   .detail-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .broker-cols { grid-template-columns: 1fr; }
   .detail-price { margin-left: 0; text-align: left; width: 100%; }
+}
+
+/* Tap target minimal 44px di layout mobile. min-height juga mengalahkan height inline. */
+@media (max-width: 1024px) {
+  .btn, .pill-tab, .pill-btn, .filter-chip, .sort-select, .input, .modal-close, .legend-item, .search-hit, .stock-link { min-height: 44px; }
+  .star-btn, .modal-close { min-width: 44px; min-height: 44px; }
+  .wl-remove { display: none !important; } /* hapus lewat halaman Watchlist atau drawer; tombol 18px tidak bisa disentuh tepat */
 }
 
 @media (prefers-reduced-motion: reduce) {

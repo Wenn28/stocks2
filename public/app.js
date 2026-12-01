@@ -826,8 +826,7 @@ function openParamsModal(id) {
   document.getElementById("paramsFields").innerHTML = sc.params.map((d) => `
     <label class="field-lbl" for="param-${d.key}">${d.label} <span class="muted-note">(bawaan ${fmtP(d.def)}, ${fmtP(d.min)} sampai ${fmtP(d.max)})</span></label>
     <input class="input tnum" id="param-${d.key}" name="${d.key}" type="number" min="${d.min}" max="${d.max}" step="${d.step}" value="${p[d.key]}" required />`).join("");
-  document.getElementById("paramsModal").classList.add("open");
-  document.getElementById(`param-${sc.params[0].key}`).focus();
+  showModal("paramsModal", document.getElementById(`param-${sc.params[0].key}`));
 }
 
 function applyParams(values) {
@@ -955,20 +954,25 @@ function renderSearch(q, local, remote) {
     const inWl = state.watchlistTickers.includes(h.ticker);
     return row(h.ticker, h.name, `<span class="tnum" style="font-weight:700;">${fmtNum(h.price)}</span>
       <span class="badge ${h.chgPct >= 0 ? "badge-green" : "badge-red"} tnum">${fmtPct(h.chgPct)}</span>
-      <span class="badge ${inWl ? "badge-amber" : "badge-blue"}">${inWl ? "★ Di Watchlist" : "+ Watch"}</span>`);
+      ${inWl ? `<span class="badge badge-amber">★ Di Watchlist</span>` : ""}`);
   }).join("");
-  html += extra.map((x) => row(x.ticker, x.name, `<span class="badge badge-blue">+ Watch</span>`)).join("");
+  html += extra.map((x) => row(x.ticker, x.name, "")).join("");
   if (remote === null) html += searchNote("Mencari di Yahoo Finance...");
   else if (remote === "error") html += searchNote("Pencarian Yahoo gagal. Ketik kode 4 huruf untuk menambah langsung.");
   else if (!html) html = searchNote(`Emiten "${esc(q)}" tidak ditemukan di BEI.`);
   searchDrop.innerHTML = html;
   searchDrop.querySelectorAll("[data-hit]").forEach((b) => b.addEventListener("click", async () => {
     const t = b.dataset.hit;
+    clearTimeout(searchTimer);
+    searchSeq++; // hasil Yahoo yang masih di jalan tidak membuka dropdown lagi
     searchDrop.classList.remove("open");
     searchInput.value = "";
-    if (findStock(t)) return toggleWatchlist(t);
-    showToast(`Mengambil ${t} dari Yahoo...`);
-    if (await loadTicker(t) && !state.watchlistTickers.includes(t)) toggleWatchlist(t);
+    searchInput.focus(); // tombol hasil tersembunyi; fokus kembali ke kotak cari saat drawer ditutup
+    if (!findStock(t)) {
+      showToast(`Mengambil ${t} dari Yahoo...`);
+      if (!(await loadTicker(t))) return;
+    }
+    openDetail(t); // tambah ke Watchlist lewat tombol di drawer
   }));
   searchDrop.classList.add("open");
 }
@@ -999,14 +1003,31 @@ function openAddModal() {
     return `<button type="button" class="pick-chip ${added ? "added" : ""}" data-pick="${s.ticker}" aria-pressed="${added}">${s.ticker} ${added ? "✓" : "+"}</button>`;
   }).join("");
   picksEl.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => {
-    toggleWatchlist(b.dataset.pick, groupSel.value);
+    const t = b.dataset.pick;
+    toggleWatchlist(t, groupSel.value);
     openAddModal();
+    picksEl.querySelector(`[data-pick="${t}"]`)?.focus(); // chip dirender ulang; fokus tetap di chip yang sama
   }));
-  document.getElementById("addWatchlistModal").classList.add("open");
+  showModal("addWatchlistModal", document.getElementById("customTicker"));
+}
+
+// Modal: halaman di belakang tidak bisa difokus, fokus masuk ke modal lalu kembali ke pembukanya.
+let modalOpener = null;
+function showModal(id, focusEl) {
+  const m = document.getElementById(id);
+  if (m.classList.contains("open")) return;
+  modalOpener = document.activeElement;
+  m.classList.add("open");
+  document.querySelector(".app-shell").inert = true;
+  focusEl.focus();
 }
 
 function closeModals() {
-  document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.remove("open"));
+  const open = document.querySelector(".modal-backdrop.open");
+  if (!open) return;
+  open.classList.remove("open");
+  if (!state.detailTicker) document.querySelector(".app-shell").inert = false;
+  modalOpener?.focus();
 }
 
 document.querySelectorAll(".modal-backdrop").forEach((m) => {
