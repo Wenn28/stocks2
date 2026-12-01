@@ -4,6 +4,10 @@ Aplikasi pemantau dan scanner saham BEI untuk orang lain (investor ritel), grati
 
 ## Language
 
+**Pengguna**:
+Orang yang masuk ke aplikasi dengan akun Telegram-nya. Tanpa masuk, orang hanya bisa melihat; Watchlist, Parameter Scanner, Kelompok Broker, dan Notifikasi miliknya sama di semua perangkat yang ia pakai.
+_Avoid_: User, akun, browser
+
 **Emiten**:
 Perusahaan yang sahamnya tercatat di BEI. "Saham" hanya dipakai untuk efeknya, misalnya lot saham.
 _Avoid_: Saham (untuk perusahaan), ticker, stock
@@ -36,6 +40,14 @@ _Avoid_: Sinyal, preset, screener, filter
 Angka yang menentukan aturan sebuah Scanner, misalnya jumlah hari atau ambang RVOL. Setiap Scanner punya nilai bawaan, dan setiap pengguna boleh mengubahnya untuk dirinya sendiri; Alert, Notifikasi, dan Probabilitas pengguna itu mengikuti parameternya.
 _Avoid_: Setting, preset, kriteria
 
+**Scanner Tersembunyi**:
+Scanner yang dipilih seorang Pengguna untuk tidak tampil di aplikasinya. Tidak memengaruhi Notifikasi.
+_Avoid_: Scanner nonaktif, Scanner mati
+
+**Scanner Senyap**:
+Scanner yang dipilih seorang Pengguna untuk tidak dikirim lewat Notifikasi. Tidak memengaruhi tampilan di aplikasi.
+_Avoid_: Mute, Scanner nonaktif
+
 **Alert**:
 Catatan di aplikasi bahwa sebuah Emiten lolos sebuah Scanner pada hari bursa tertentu.
 _Avoid_: Notifikasi, sinyal, peringatan
@@ -49,8 +61,12 @@ Persentase kejadian historis, setelah Emiten lolos sebuah Scanner, yang harganya
 _Avoid_: Sinyal jual, sell
 
 **Notifikasi**:
-Pesan Telegram ke seorang pengguna yang mengabarkan Alert untuk Emiten di Watchlist-nya.
+Pesan Telegram, ke chat pribadi seorang Pengguna atau ke Grup Telegram yang ia hubungkan, yang mengabarkan satu Alert untuk Emiten di Watchlist-nya beserta Probabilitasnya. Dikirim setiap hari bursa selama Emiten itu masih lolos, hanya untuk Scanner yang memakai data asli dan bukan Scanner Senyap, dan tetap dikirim walau Pengguna sedang keluar dari aplikasi.
 _Avoid_: Alert, push, pemberitahuan
+
+**Grup Telegram**:
+Grup chat Telegram yang dihubungkan seorang Pengguna, yang menjadi admin grup itu saat menghubungkan, untuk ikut menerima Notifikasi dari Watchlist-nya. Satu Grup Telegram hanya terhubung ke satu Pengguna.
+_Avoid_: Grup (tanpa keterangan), channel, room
 
 **Akumulasi Asing**:
 Scanner untuk Emiten yang mendapat net buy investor asing 3 hari bursa berturut-turut.
