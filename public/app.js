@@ -420,7 +420,7 @@ function sparkSvg(values, positive, w = 64, h = 26) {
   const dArea = `${dLine} L${w},${h} L0,${h} Z`;
   const col = positive ? "#10B981" : "#F43F5E";
   const last = pts[pts.length - 1];
-  return `<svg class="wl-spark" viewBox="0 0 ${w} ${h}">
+  return `<svg class="wl-spark" viewBox="0 0 ${w} ${h}" aria-hidden="true">
     <path d="${dArea}" fill="${positive ? "rgba(16,185,129,0.16)" : "rgba(244,63,94,0.16)"}"/>
     <path d="${dLine}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     <circle cx="${Math.min(w - 2.5, last[0])}" cy="${last[1]}" r="2.5" fill="${col}"/>
@@ -501,7 +501,7 @@ function renderWatchlist() {
       </div>
       ${sparkSvg(item.spark, pos)}
       <div class="wl-price-col">
-        <div class="wl-price tnum">${fmtNum(item.price)}</div>
+        <div class="wl-price tnum ${flashClass(item)}">${fmtNum(item.price)}</div>
         <span class="wl-chg-pill tnum ${pos ? "badge-green" : "badge-red"}">${fmtPct(item.chgPct)}</span>
         <button class="wl-remove" aria-label="Hapus ${item.ticker} dari Watchlist" data-remove="${item.ticker}">✕</button>
       </div>
@@ -526,9 +526,9 @@ function renderFullWatchlist() {
       <td>${stockCell(s)}</td>
       <td><select class="sort-select" data-move="${s.ticker}" aria-label="Grup Watchlist ${s.ticker}">${options}</select></td>
       <td style="text-align:center">${sparkSvg(s.spark, pos, 74, 26)}</td>
-      <td class="tnum" style="text-align:right;font-weight:700">${fmtNum(s.price)}</td>
+      <td class="tnum ${flashClass(s)}" style="text-align:right;font-weight:700">${fmtNum(s.price)}</td>
       <td style="text-align:right"><span class="badge ${pos ? "badge-green" : "badge-red"} tnum">${fmtPct(s.chgPct)}</span></td>
-      <td class="tnum" style="text-align:center;color:var(--text-2)">${s.rvol == null ? "-" : fmtNum(s.rvol, 1)}</td>
+      <td class="tnum" style="text-align:center;color:var(--text-2)">${rvolText(s)}${rvolBar(s)}</td>
       <td style="text-align:center"><button class="btn btn-secondary" style="height:26px;padding:0 10px;font-size:10.5px;" data-remove="${s.ticker}">Hapus</button></td>
     </tr>`;
   }).join("");
@@ -554,6 +554,52 @@ const detailBody = document.getElementById("detailBody");
 let detailOpener = null;
 state.detailTicker = null;
 state.detailPeriod = 1;
+const HISTORY_RANGES = [[21, "1B"], [63, "3B"], [126, "6B"], [252, "1T"], [Infinity, "2T"]]; // jumlah hari bursa
+state.historyDays = 63;
+const fmtShort = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", year: "2-digit" });
+
+// Garis close di atas, batang volume di bawah.
+function historySvg(bars) {
+  const W = 520, H = 200, PH = 140, VH = 44;
+  const closes = bars.map((b) => b.c), min = Math.min(...closes), span = Math.max(...closes) - min || 1;
+  const maxV = Math.max(1, ...bars.map((b) => b.v));
+  const x = (i) => (i / Math.max(1, bars.length - 1)) * W;
+  const line = closes.map((c, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${(6 + (1 - (c - min) / span) * (PH - 12)).toFixed(1)}`).join(" ");
+  const color = closes.at(-1) >= closes[0] ? "var(--green)" : "var(--red)";
+  const bw = Math.max(0.6, W / bars.length - 1);
+  const vols = bars.map((b, i) => `<rect x="${((x(i) * (W - bw)) / W).toFixed(1)}" y="${(H - (b.v / maxV) * VH).toFixed(1)}" width="${bw.toFixed(1)}" height="${((b.v / maxV) * VH).toFixed(1)}"/>`).join("");
+  return `<svg class="history-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik close dan volume. Close terendah ${fmtNum(min)}, tertinggi ${fmtNum(min + (Math.max(...closes) - min))}. Angka per hari ada di tabel di bawah.">
+    <path d="${line} L${W},${PH} L0,${PH} Z" fill="${color}" opacity="0.14"/>
+    <path d="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
+    <g fill="var(--blue)" opacity="0.6">${vols}</g>
+  </svg>`;
+}
+
+function historyHtml(s) {
+  const from = Math.max(0, s.bars.length - state.historyDays), view = s.bars.slice(from);
+  const year = s.bars.slice(-252);
+  const first = view[0].c, chg = ((view.at(-1).c - first) / first) * 100;
+  const rows = view.map((b, k) => {
+    const prev = s.bars[from + k - 1]?.c, d = prev ? ((b.c - prev) / prev) * 100 : null;
+    return `<tr><td>${fmtShort.format(b.t)}</td><td class="num">${fmtNum(b.c)}</td>
+      <td class="num" style="color:${d == null || d === 0 ? "var(--text-2)" : d > 0 ? "var(--green-bright)" : "var(--red-bright)"}">${d == null ? "-" : fmtPct(d)}</td><td class="num">${fmtCompact(b.v)}</td></tr>`;
+  }).reverse().join("");
+  return `<section class="card detail-section">
+      <h3>History harga</h3>
+      <div class="period-tabs" role="group" aria-label="Rentang history harga">
+        ${HISTORY_RANGES.map(([d, label]) => `<button class="pill-tab ${state.historyDays === d ? "active" : ""}" data-history="${d}" data-focus="h${d}" aria-pressed="${state.historyDays === d}">${label}</button>`).join("")}
+      </div>
+      <p class="muted-note tnum" style="margin-top:10px;">${fmtShort.format(view[0].t)} sampai ${fmtShort.format(view.at(-1).t)} (${view.length} hari bursa): <strong style="color:${chg >= 0 ? "var(--green)" : "var(--red)"}">${fmtPct(chg)}</strong></p>
+      ${historySvg(view)}
+      <div class="detail-stats">
+        <div><div class="k">Tertinggi 52 minggu</div><div class="v tnum">${fmtNum(Math.max(...year.map((b) => b.h)))}</div></div>
+        <div><div class="k">Terendah 52 minggu</div><div class="v tnum">${fmtNum(Math.min(...year.map((b) => b.l)))}</div></div>
+      </div>
+      <div class="history-table" tabindex="0" role="region" aria-label="Tabel history harga">
+        <table><thead><tr><th>Tanggal</th><th class="num">Close</th><th class="num">Ubah</th><th class="num">Volume</th></tr></thead><tbody>${rows}</tbody></table>
+      </div>
+    </section>`;
+}
 
 const signed = (n, f) => `${n >= 0 ? "+" : "−"}${f(Math.abs(n))}`;
 const rp = (n) => `Rp${fmtCompact(n)}`;
@@ -570,6 +616,7 @@ function brokerRows(rows, color, max, emptyMsg) {
 function renderDetail() {
   // render ulang (refresh 60 detik, ganti periode) tidak boleh membuang fokus keyboard
   const keep = detailBody.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const scrolled = detailBody.querySelector(".history-table")?.scrollTop;
   const s = findStock(state.detailTicker);
   if (!s) {
     detailBody.innerHTML = `<h2 class="detail-title" id="detailTitle">${esc(state.detailTicker)}</h2>
@@ -602,9 +649,11 @@ function renderDetail() {
       <p class="muted-note">${fmtDay.format(last.t)}</p>
       <div class="detail-stats">
         ${stat("Open", fmtNum(last.o))}${stat("High", fmtNum(last.h))}${stat("Low", fmtNum(last.l))}
-        ${stat("Volume", `${fmtCompact(s.volume)} lbr`)}${stat("RVOL", s.rvol == null ? "-" : fmtNum(s.rvol, 1))}${stat("Nilai transaksi", rp(s.value))}
+        ${stat("Volume", `${fmtCompact(s.volume)} lbr`)}${stat("RVOL", rvolText(s))}${stat("Nilai transaksi", rp(s.value))}
       </div>
     </section>
+
+    ${historyHtml(s)}
 
     <section class="card detail-section">
       <h3>Scanner yang diloloskan</h3>
@@ -625,6 +674,7 @@ function renderDetail() {
       <p class="tnum" style="font-size:12px;margin-top:10px;">Net asing: <strong style="color:${bs.asing >= 0 ? "var(--green)" : "var(--red)"}">${signed(bs.asing, fmtCompact)} lbr</strong></p>
       <p class="muted-note" style="margin-top:6px;">Data Broker dan asing masih data contoh sampai sumber Sectors dipasang. avg = Harga Rata-rata Broker selama periode ini.</p>
     </section>`;
+  if (scrolled) detailBody.querySelector(".history-table").scrollTop = scrolled;
   if (keep) detailBody.querySelector(`[data-focus="${keep}"]`)?.focus();
 }
 
@@ -661,6 +711,8 @@ document.getElementById("detailClose").addEventListener("click", closeDetail);
 drawerEl.addEventListener("click", (e) => {
   const p = e.target.closest("[data-period]");
   if (p) { state.detailPeriod = Number(p.dataset.period); renderDetail(); }
+  const h = e.target.closest("[data-history]");
+  if (h) { state.historyDays = Number(h.dataset.history); detailBody.querySelector(".history-table").scrollTop = 0; renderDetail(); }
   if (e.target.closest("[data-detail-star]")) toggleWatchlist(state.detailTicker);
 });
 
@@ -711,10 +763,31 @@ function hitLabel(h) {
 
 function volumeHtml(s) {
   return `<span class="tnum" style="font-weight:700;">${fmtCompact(s.volume)} lbr</span>
-    <span class="muted-note">RVOL ${s.rvol == null ? "-" : fmtNum(s.rvol, 1)} • Asing ${s.asingNet >= 0 ? "+" : ""}${fmtCompact(s.asingNet)} (contoh)</span>`;
+    <span class="muted-note">RVOL ${rvolText(s)} • Asing ${s.asingNet >= 0 ? "+" : ""}${fmtCompact(s.asingNet)} (contoh)</span>${rvolBar(s)}`;
+}
+
+const rvolText = (s) => (s.rvol == null ? "-" : `${fmtNum(s.rvol, 1)}${s.partial ? " sementara" : ""}`);
+// Batang penuh = RVOL 3,5 (ambang bawaan Lonjakan Volume) atau lebih.
+const rvolBar = (s) => (s.rvol == null ? "" : `<span class="rvol-bar" aria-hidden="true"><span style="width:${Math.min(100, (s.rvol / 3.5) * 100)}%"></span></span>`);
+const flashClass = (s) => (s.flash > 0 ? "flash-up" : s.flash < 0 ? "flash-down" : "");
+
+// Market Breadth dari Emiten yang termuat (bukan seluruh BEI).
+function renderBreadth() {
+  const el = document.getElementById("breadthBox"), all = getAllStocks();
+  if (!all.length) { el.innerHTML = `<div class="empty-note">${dataStatusHtml()}</div>`; return; }
+  const parts = [
+    ["Naik", all.filter((s) => s.chgPct > 0).length, "var(--green)"],
+    ["Stagnan", all.filter((s) => s.chgPct === 0).length, "var(--text-3)"],
+    ["Turun", all.filter((s) => s.chgPct < 0).length, "var(--red)"],
+  ];
+  const running = all.some((s) => s.partial) ? " Sesi masih berjalan: RVOL dan hasil Scanner bisa berubah sampai bursa tutup." : "";
+  el.innerHTML = `<div class="breadth-nums">${parts.map(([k, n, c]) => `<div><div class="n tnum" style="color:${c}">${n}</div><div class="k">${k}</div></div>`).join("")}</div>
+    <div class="breadth-bar" aria-hidden="true">${parts.map(([, n, c]) => `<span style="flex:${n};background:${c}"></span>`).join("")}</div>
+    <p class="muted-note">Dari ${all.length} Emiten yang dipantau, bukan seluruh BEI.${running}</p>`;
 }
 
 function renderDashScanner() {
+  renderBreadth();
   const scanners = visibleScanners();
   if (!scanners.some((sc) => sc.id === state.scannerTab)) state.scannerTab = scanners[0]?.id;
   document.getElementById("dashScannerTabs").innerHTML = scanners.map((sc) =>
@@ -739,8 +812,8 @@ function renderDashScanner() {
     const pos = r.chgPct >= 0;
     return `<tr>
       <td>${stockCell(r)}</td>
-      <td class="tnum" style="text-align:right;font-weight:700;">${fmtNum(r.price)}</td>
-      <td style="text-align:right;"><span class="badge ${pos ? "badge-green" : "badge-red"} tnum">${fmtPct(r.chgPct)}</span></td>
+      <td class="tnum ${flashClass(r)}" style="text-align:right;font-weight:700;">${fmtNum(r.price)}</td>
+      <td style="text-align:right;"><div class="chg-cell"><span class="badge ${pos ? "badge-green" : "badge-red"} tnum">${fmtPct(r.chgPct)}</span>${sparkSvg(r.spark, r.spark.at(-1) >= r.spark[0])}</div></td>
       <td><div class="stack-cell">${volumeHtml(r)}</div></td>
       <td><div class="hit-list">${r.hits.map(hitLabel).join("")}</div></td>
       <td><div class="stack-cell">${probHtml(sc, r.hits.find((h) => h.id === sc.id))}</div></td>
@@ -819,7 +892,7 @@ function renderStudioGrid() {
 let editingScanner = null;
 
 function openParamsModal(id) {
-  const sc = SCANNERS.find((x) => x.id === id);
+  const sc = [...SCANNERS, MAVA_BM, ...MAVA_SCANNERS].find((x) => x.id === id);
   editingScanner = sc;
   const p = paramsOf(sc);
   document.getElementById("paramsTitle").textContent = `Atur ${sc.name}`;
@@ -839,7 +912,8 @@ function applyParams(values) {
   closeModals();
   renderStudioGrid();
   renderDashScanner();
-  showToast(`${editingScanner.name}: ${values ? "parameter disimpan" : "kembali ke bawaan"}, probabilitas dihitung ulang`);
+  renderMava();
+  showToast(`${editingScanner.name}: ${values ? "parameter disimpan" : "kembali ke bawaan"}, hasil Scanner dihitung ulang`);
 }
 
 document.getElementById("paramsForm").addEventListener("submit", (e) => {
@@ -850,6 +924,8 @@ document.getElementById("paramsForm").addEventListener("submit", (e) => {
     if (!Number.isFinite(v) || v < d.min || v > d.max) { showToast(`${d.label} harus antara ${fmtP(d.min)} dan ${fmtP(d.max)}`); return; }
     if (v !== d.def) values[d.key] = v;
   }
+  const el = e.target.elements;
+  if (el.dari && Number(el.dari.value) > Number(el.sampai.value)) { showToast("Hari paling cepat tidak boleh lebih besar dari hari paling lama"); return; }
   applyParams(Object.keys(values).length ? values : null);
 });
 
@@ -870,7 +946,11 @@ function renderMava() {
   tabs.querySelectorAll("[data-mava]").forEach((b) => b.addEventListener("click", () => { state.mavaTab = b.dataset.mava; renderMava(); }));
 
   const sc = MAVA_SCANNERS.find((x) => x.id === state.mavaTab);
-  document.getElementById("mavaRule").textContent = `#${sc.num} ${sc.name}: ${sc.rule}`;
+  const changed = (id) => (state.scannerParams[id] ? " (diubah)" : "");
+  document.getElementById("mavaRule").textContent = `#${sc.num} ${sc.name}: ${sc.rule(paramsOf(sc))}${changed(sc.id)}`;
+  document.getElementById("mavaParams").hidden = !sc.params.length;
+  document.getElementById("mavaParams").textContent = `Atur #${sc.num}`;
+  document.getElementById("mavaBmNote").textContent = `${fmtP(paramsOf(MAVA_BM).kali)}×${changed(MAVA_BM.id)}`;
   const rows = mavaRows(sc.id);
   const tbody = document.getElementById("mavaBody");
   if (!rows.length) {
@@ -881,8 +961,8 @@ function renderMava() {
     const inWl = state.watchlistTickers.includes(s.ticker);
     return `<tr>
       <td>${stockCell(s)}</td>
-      <td class="tnum" style="text-align:right;font-weight:700;">${fmtNum(s.price)}</td>
-      <td style="text-align:right;"><span class="badge ${s.chgPct >= 0 ? "badge-green" : "badge-red"} tnum">${fmtPct(s.chgPct)}</span></td>
+      <td class="tnum ${flashClass(s)}" style="text-align:right;font-weight:700;">${fmtNum(s.price)}</td>
+      <td style="text-align:right;"><div class="chg-cell"><span class="badge ${s.chgPct >= 0 ? "badge-green" : "badge-red"} tnum">${fmtPct(s.chgPct)}</span>${sparkSvg(s.spark, s.spark.at(-1) >= s.spark[0])}</div></td>
       <td class="tnum">${esc(hit.txt)}</td>
       <td style="text-align:center;"><button class="star-btn ${inWl ? "active" : ""}" data-star="${s.ticker}" aria-label="${inWl ? "Hapus" : "Tambah"} ${s.ticker} ${inWl ? "dari" : "ke"} Watchlist">${inWl ? "★" : "☆"}</button></td>
     </tr>`;
@@ -891,6 +971,9 @@ function renderMava() {
 }
 
 const SCANNER_METRIC = (sc) => (["akm_asing", "dis_asing", "lonjakan", "spring", "sos", "wyckoff"].includes(sc.id) ? "RVOL" : "BROKER");
+
+document.getElementById("mavaParams").addEventListener("click", () => openParamsModal(state.mavaTab));
+document.getElementById("mavaBmParams").addEventListener("click", () => openParamsModal(MAVA_BM.id));
 
 // === GLOBAL SEARCH ===
 const searchInput = document.getElementById("globalSearch");
@@ -1108,6 +1191,7 @@ async function refreshAll() {
   if (state.view === "watchlist") renderFullWatchlist();
   if (state.view === "mava") renderMava();
   if (state.detailTicker) renderDetail();
+  for (const s of getAllStocks()) s.flash = 0;
   refreshing = false;
 }
 

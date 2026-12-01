@@ -1038,5 +1038,27 @@ a.btn { text-decoration: none; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* Hidup lewat data: Market Breadth, batang RVOL, grafik mini, kedip harga sekali saat berubah */
+.breadth-nums { display: flex; gap: 32px; flex-wrap: wrap; margin-top: 12px; }
+.breadth-nums .n { font-size: 28px; font-weight: 800; line-height: 1.1; }
+.breadth-nums .k { font-size: 11px; color: var(--text-3); font-weight: 600; }
+.breadth-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; margin: 12px 0 8px; }
+.rvol-bar { display: block; width: 72px; height: 4px; margin: 3px auto 0; border-radius: 2px; background: var(--bg-elevated-2); }
+.stack-cell .rvol-bar { margin-left: 0; }
+.rvol-bar span { display: block; height: 100%; border-radius: 2px; background: var(--blue); }
+.chg-cell { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.flash-up { animation: flash-up 1.4s ease-out; }
+.flash-down { animation: flash-down 1.4s ease-out; }
+@keyframes flash-up { from { background: var(--green-pill); } to { background: transparent; } }
+@keyframes flash-down { from { background: var(--red-pill); } to { background: transparent; } }
+
+/* History harga di drawer */
+.history-svg { display: block; width: 100%; height: auto; margin: 10px 0; }
+.history-table { max-height: 260px; overflow: auto; margin-top: 12px; border-top: 1px solid var(--border-subtle); }
+.history-table table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.history-table th { position: sticky; top: 0; background: var(--bg-card); color: var(--text-3); font-size: 11px; text-align: left; }
+.history-table th, .history-table td { padding: 6px 4px; border-bottom: 1px solid var(--border-subtle); }
+.history-table .num { text-align: right; }
+
 /* Scanner Mava: aturan Scanner terpilih di atas tabel */
 .mava-rule { margin-top: 12px; font-size: 12px; color: var(--text-2); line-height: 1.5; }

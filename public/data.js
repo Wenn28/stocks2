@@ -1,10 +1,12 @@
 // === DATA PASAR ===
 // Harga dan volume: Yahoo Finance lewat /api/chart (ADR 0003).
 // Data asing dan broker: DATA CONTOH buatan generator di bawah, sampai sumber Sectors dipasang (ADR 0003).
-// shortcut: universe 18 Emiten, bukan semua Emiten tercatat; ganti dengan daftar IDX dari Sectors
+// shortcut: universe 45 Emiten likuid pilihan tangan (bukan daftar indeks resmi), satu request per Emiten tiap refresh; seluruh BEI butuh daftar dari Sectors dan cache di server
 // Nama Emiten diambil dari Yahoo saat data termuat (buildStock).
 const IDX_UNIVERSE = [
   "BBCA", "BBRI", "BMRI", "TLKM", "ASII", "BREN", "GOTO", "ANTM", "AMMN", "ADRO", "PGAS", "PTRO", "CUAN", "UNVR", "ICBP", "KLBF", "MDKA", "BBNI",
+  "AMRT", "ADMR", "AKRA", "ARTO", "BBTN", "BRIS", "BRMS", "BRPT", "BUMI", "CPIN", "CTRA", "EXCL", "INCO", "INDF",
+  "INKP", "ISAT", "ITMG", "JPFA", "JSMR", "MAPI", "MBMA", "MEDC", "PGEO", "PTBA", "SMGR", "TOWR", "UNTR",
 ].map((ticker) => ({ ticker, name: ticker }));
 
 const DEFAULT_WL_TICKERS = ["BBCA", "BBRI", "BMRI", "TLKM", "ASII", "BREN", "GOTO", "ANTM"];
@@ -314,7 +316,7 @@ function computeHits(bars, flow) {
 
 // Hitung ulang hits dan probabilitas semua Emiten setelah parameter berubah.
 function rescan(stocks) {
-  for (const s of stocks) s.hits = computeHits(s.bars, s.flow);
+  for (const s of stocks) { s.hits = computeHits(s.bars, s.flow); s.mava = computeMava(s.bars); }
   computeProbabilities(stocks);
 }
 
@@ -322,8 +324,9 @@ function rescan(stocks) {
 // Aturan Scanner MAVA yang bisa dihitung dari bar harian Yahoo. Nomor mengikuti katalog MAVA.
 // Scanner MAVA yang butuh data server MAVA (SSV, Gold Think, BMX, VI, TQI, Order Block, sinyal BUY, pola chart)
 // atau data fundamental dan kepemilikan (EPS, SID, KSEI, float, underwriter) sengaja tidak dibuat.
-// shortcut: BM = candle hijau dengan nilai transaksi >= 5x rata-rata nilai 20 hari sebelumnya; ambang asli MAVA ada di server dan tidak diketahui
-const BM_MULT = 5;
+// shortcut: BM = candle hijau dengan nilai transaksi >= pengali x rata-rata nilai 20 hari sebelumnya; ambang asli MAVA ada di server dan tidak diketahui
+// Pengali dipakai bersama semua Scanner MAVA berbasis BM, jadi diatur terpisah dari parameter per Scanner.
+const MAVA_BM = { id: "mava_bm", name: "Big Money", params: [{ key: "kali", label: "Nilai transaksi minimal (kali rata-rata 20 hari)", def: 5, min: 1.5, max: 50, step: 0.5 }] };
 const JT = 1e6;
 const valueOf = (b) => b.c * b.v;
 const fmtRp = (n) => `Rp${n.toLocaleString("id-ID", { notation: "compact", maximumFractionDigits: 1 })}`;
@@ -335,7 +338,8 @@ const hl2 = (bars, from, to) => (Math.max(...bars.slice(from, to).map((b) => b.h
 function mavaContext(bars) {
   const i = bars.length - 1, b = bars[i], prev = bars[i - 1];
   const base = (k) => (k >= 20 ? avg(bars.slice(k - 20, k).map(valueOf)) : null);
-  const isBm = (k) => base(k) != null && bars[k].c > bars[k].o && valueOf(bars[k]) >= BM_MULT * base(k);
+  const { kali } = paramsOf(MAVA_BM);
+  const isBm = (k) => base(k) != null && bars[k].c > bars[k].o && valueOf(bars[k]) >= kali * base(k);
 
   // Hari BM terakhir dalam 400 bar; SAV = Low hari BM; TBM = ada close di bawah SAV sejak itu.
   let bm = null;
@@ -388,60 +392,74 @@ const bmOk = (x) => x.bm && !x.bm.tbm && x.b.c >= x.bm.sav;
 const savDist = (x) => ((x.b.c - x.bm.sav) / x.bm.sav) * 100;
 const vsBm = (x) => ((x.b.c - x.bm.close) / x.bm.close) * 100;
 
-// test(x) -> false atau { txt, key }; key besar = urutan atas.
+const pMava = (key, label, def, min, max, step = 1) => ({ key, label, def, min, max, step });
+const pVolPct = (def) => pMava("volPct", "Vol% maksimal", def, 1, 1000);
+const pMfi = pMava("mfi", "MFI minimal", 15, 0, 100);
+const pNilai = (def) => pMava("nilai", "Nilai transaksi hari ini minimal (Rp juta)", def, 0, 1000000);
+
+// params: nilai bawaan yang bisa diubah tiap pengguna. test(x, p) -> false atau { txt, key }; key besar = urutan atas.
 const MAVA_SCANNERS = [
   {
     num: 1, id: "under20_bm", name: "Under 20 After Big Money",
-    rule: "BM masih utuh • Vol% ≤ 20 • Close ≥ SAV • MFI ≥ 15 • nilai BM ≥ Rp700 juta • nilai hari ini ≥ Rp200 juta",
-    test: (x) => bmOk(x) && x.bm.volPct <= 20 && x.mfi >= 15 && x.bm.value >= 700 * JT && x.value >= 200 * JT
+    params: [pVolPct(20), pMfi, pMava("nilaiBm", "Nilai transaksi hari BM minimal (Rp juta)", 700, 0, 1000000), pNilai(200)],
+    rule: (p) => `BM masih utuh • Vol% ≤ ${fmtP(p.volPct)} • Close ≥ SAV • MFI ≥ ${fmtP(p.mfi)} • nilai BM ≥ Rp${fmtP(p.nilaiBm)} juta • nilai hari ini ≥ Rp${fmtP(p.nilai)} juta`,
+    test: (x, p) => bmOk(x) && x.bm.volPct <= p.volPct && x.mfi >= p.mfi && x.bm.value >= p.nilaiBm * JT && x.value >= p.nilai * JT
       && { txt: `Vol% ${fmtP(Math.round(x.bm.volPct))} • ${signPct(savDist(x))} dari SAV`, key: -x.bm.volPct },
   },
   {
     num: 4, id: "most_wanted", name: "Most Wanted",
-    rule: "Versi longgar #1: BM masih utuh • Vol% ≤ 100 • MFI ≥ 15 • nilai hari ini ≥ Rp200 juta",
-    test: (x) => bmOk(x) && x.bm.volPct <= 100 && x.mfi >= 15 && x.value >= 200 * JT
+    params: [pVolPct(100), pMfi, pNilai(200)],
+    rule: (p) => `Versi longgar #1: BM masih utuh • Vol% ≤ ${fmtP(p.volPct)} • MFI ≥ ${fmtP(p.mfi)} • nilai hari ini ≥ Rp${fmtP(p.nilai)} juta`,
+    test: (x, p) => bmOk(x) && x.bm.volPct <= p.volPct && x.mfi >= p.mfi && x.value >= p.nilai * JT
       && { txt: `Vol% ${fmtP(Math.round(x.bm.volPct))} • nilai ${fmtRp(x.value)}`, key: -x.bm.volPct },
   },
   {
     num: 5, id: "days_after_bm", name: "Days After Big Money",
-    rule: "Ada BM dalam 400 hari bursa • jarak hari dan selisih close terhadap close BM",
+    params: [],
+    rule: () => "Ada BM dalam 400 hari bursa • jarak hari dan selisih close terhadap close BM",
     test: (x) => x.bm && { txt: `${x.bm.days} hari lalu • ${signPct(vsBm(x))} vs close BM${x.bm.tbm ? " • TBM" : ""}`, key: -x.bm.days },
   },
   ...[6, 7].map((num) => ({
     num, id: num === 6 ? "above_bm_close" : "below_bm_close", name: `3 Days ${num === 6 ? ">" : "<"} BM Close`,
-    rule: `3 sampai 10 hari sejak BM • close ${num === 6 ? "di atas" : "di bawah"} close BM • close naik dari kemarin • close > SAV • volume naik • nilai ≥ Rp1 miliar`,
-    test: (x) => x.bm && x.bm.days >= 3 && x.bm.days <= 10 && (num === 6 ? x.b.c > x.bm.close : x.b.c < x.bm.close)
-      && x.b.c > x.prev.c && x.b.c > x.bm.sav && x.b.v > x.prev.v && x.value >= 1000 * JT
+    params: [pMava("dari", "Hari sejak BM, paling cepat", 3, 0, 400), pMava("sampai", "Hari sejak BM, paling lama", 10, 0, 400), pNilai(1000)],
+    rule: (p) => `${p.dari} sampai ${p.sampai} hari sejak BM • close ${num === 6 ? "di atas" : "di bawah"} close BM • close naik dari kemarin • close > SAV • volume naik • nilai ≥ Rp${fmtP(p.nilai)} juta`,
+    test: (x, p) => x.bm && x.bm.days >= p.dari && x.bm.days <= p.sampai && (num === 6 ? x.b.c > x.bm.close : x.b.c < x.bm.close)
+      && x.b.c > x.prev.c && x.b.c > x.bm.sav && x.b.v > x.prev.v && x.value >= p.nilai * JT
       && { txt: `${x.bm.days} hari • ${signPct(vsBm(x))} vs close BM`, key: -x.bm.days },
   })),
   {
     num: 8, id: "bm_repeat", name: "Big Money Berulang",
-    rule: "BM muncul 2 kali atau lebih dalam 252 hari bursa",
-    test: (x) => x.bmCount >= 2 && { txt: `${x.bmCount}× BM dalam 252 hari`, key: x.bmCount },
+    params: [pMava("kali", "Jumlah BM minimal", 2, 1, 50)],
+    rule: (p) => `BM muncul ${p.kali} kali atau lebih dalam 252 hari bursa`,
+    test: (x, p) => x.bmCount >= p.kali && { txt: `${x.bmCount}× BM dalam 252 hari`, key: x.bmCount },
   },
   {
     num: 9, id: "lift_lock", name: "Lift & Lock",
-    rule: "BM ≤ 20 hari lalu dan masih utuh • Vol% ≤ 100 • MFI ≥ 15 • nilai hari ini ≥ Rp200 juta • tanda lompatan digit nilai BM",
-    test: (x) => bmOk(x) && x.bm.days <= 20 && x.bm.volPct <= 100 && x.mfi >= 15 && x.value >= 200 * JT
+    params: [pMava("hari", "Hari sejak BM, paling lama", 20, 0, 400), pVolPct(100), pMfi, pNilai(200)],
+    rule: (p) => `BM ≤ ${p.hari} hari lalu dan masih utuh • Vol% ≤ ${fmtP(p.volPct)} • MFI ≥ ${fmtP(p.mfi)} • nilai hari ini ≥ Rp${fmtP(p.nilai)} juta • tanda lompatan digit nilai BM`,
+    test: (x, p) => bmOk(x) && x.bm.days <= p.hari && x.bm.volPct <= p.volPct && x.mfi >= p.mfi && x.value >= p.nilai * JT
       && { txt: `${x.bm.jump ? `Nilai BM +${x.bm.jump} digit` : "Terkunci"} • ${x.bm.days} hari`, key: x.bm.jump * 100 - x.bm.days },
   },
   {
     num: 11, id: "price_vol_up", name: "Price Rise + Volume Up",
-    rule: "Naik ≥ 10% hari ini • volume ≥ volume kemarin",
-    test: (x) => x.chg >= 10 && x.b.v >= x.prev.v && { txt: `${signPct(x.chg)} • volume ${fmtP(Math.round((x.b.v / x.prev.v) * 10) / 10)}×`, key: x.chg },
+    params: [pMava("naik", "Kenaikan harga minimal (%)", 10, 0.5, 35, 0.5)],
+    rule: (p) => `Naik ≥ ${fmtP(p.naik)}% hari ini • volume ≥ volume kemarin`,
+    test: (x, p) => x.chg >= p.naik && x.b.v >= x.prev.v && { txt: `${signPct(x.chg)} • volume ${fmtP(Math.round((x.b.v / x.prev.v) * 10) / 10)}×`, key: x.chg },
   },
   {
     num: 12, id: "fca_jump", name: "FCA Jump (Value Digit)",
-    rule: "Nilai transaksi hari ini melompat 1 digit atau lebih dari rata-rata nilai 20 hari",
-    test: (x) => digitJump(x.value, x.base) >= 1 && { txt: `+${digitJump(x.value, x.base)} digit • ${fmtRp(x.value)}`, key: x.value / x.base },
+    params: [pMava("digit", "Lompatan digit minimal", 1, 1, 5)],
+    rule: (p) => `Nilai transaksi hari ini melompat ${p.digit} digit atau lebih dari rata-rata nilai 20 hari`,
+    test: (x, p) => digitJump(x.value, x.base) >= p.digit && { txt: `+${digitJump(x.value, x.base)} digit • ${fmtRp(x.value)}`, key: x.value / x.base },
   },
   {
     num: 13, id: "gold_begin", name: "Gold Begin",
-    rule: "Dalam 20 hari ada candle volume ≥ 10× rata-rata 20 hari di dekat low 126 hari (≤ 20%) • close belum di bawah low candle itu",
-    test: ({ bars, i, b, low126 }) => {
-      for (let k = Math.max(20, i - 19); k <= i; k++) {
+    params: [pMava("hari", "Jendela hari", 20, 1, 126), pMava("kali", "Volume minimal (kali rata-rata 20 hari)", 10, 1, 100, 0.5), pMava("jarak", "Jarak maksimal dari low 126 hari (%)", 20, 0, 200)],
+    rule: (p) => `Dalam ${p.hari} hari ada candle volume ≥ ${fmtP(p.kali)}× rata-rata 20 hari di dekat low 126 hari (≤ ${fmtP(p.jarak)}%) • close belum di bawah low candle itu`,
+    test: ({ bars, i, b, low126 }, p) => {
+      for (let k = Math.max(20, i - p.hari + 1); k <= i; k++) {
         const mult = bars[k].v / avg(bars.slice(k - 20, k).map((x) => x.v));
-        if (mult >= 10 && bars[k].l <= low126 * 1.2 && b.c >= bars[k].l) {
+        if (mult >= p.kali && bars[k].l <= low126 * (1 + p.jarak / 100) && b.c >= bars[k].l) {
           return { txt: `Volume ${fmtP(Math.round(mult))}× • ${i - k} hari lalu`, key: mult };
         }
       }
@@ -450,16 +468,18 @@ const MAVA_SCANNERS = [
   },
   {
     num: 15, id: "biografi_poc", name: "Biografi Volume (POC)",
-    rule: "Close dalam ±10% dari POC 126 hari (7 blok harga) • BM masih utuh",
-    test: (x) => bmOk(x) && Math.abs((x.b.c - x.poc) / x.poc) <= 0.1
+    params: [pMava("jarak", "Jarak maksimal dari POC (%)", 10, 0, 100, 0.5)],
+    rule: (p) => `Close dalam ±${fmtP(p.jarak)}% dari POC 126 hari (7 blok harga) • BM masih utuh`,
+    test: (x, p) => bmOk(x) && Math.abs((x.b.c - x.poc) / x.poc) <= p.jarak / 100
       && { txt: `POC ${fmtP(Math.round(x.poc))} • ${signPct(((x.b.c - x.poc) / x.poc) * 100)}`, key: -Math.abs(x.b.c - x.poc) / x.poc },
   },
   {
     num: 16, id: "poc_break", name: "POC Break",
-    rule: "Close menembus batas atas blok POC dalam 3 hari terakhir dan masih di atasnya",
-    test: ({ bars, i, b, pocTop }) => {
+    params: [pMava("hari", "Tembus dalam berapa hari terakhir", 3, 1, 60)],
+    rule: (p) => `Close menembus batas atas blok POC dalam ${p.hari} hari terakhir dan masih di atasnya`,
+    test: ({ bars, i, b, pocTop }, p) => {
       if (b.c <= pocTop) return false;
-      for (let k = i; k >= i - 2; k--) {
+      for (let k = i; k >= Math.max(1, i - p.hari + 1); k--) {
         if (bars[k].c > pocTop && bars[k - 1].c <= pocTop) return { txt: `Tembus ${fmtP(Math.round(pocTop))} • ${i - k} hari lalu`, key: -(i - k) };
       }
       return false;
@@ -467,20 +487,23 @@ const MAVA_SCANNERS = [
   },
   {
     num: 17, id: "week52_low", name: "52 Week Low",
-    rule: "Close 0% sampai 20% di atas low 52 minggu • BM masih utuh",
-    test: (x) => {
+    params: [pMava("jarak", "Jarak maksimal di atas low 52 minggu (%)", 20, 0, 500)],
+    rule: (p) => `Close 0% sampai ${fmtP(p.jarak)}% di atas low 52 minggu • BM masih utuh`,
+    test: (x, p) => {
       const d = ((x.b.c - x.low252) / x.low252) * 100;
-      return bmOk(x) && d <= 20 && { txt: `${signPct(d)} dari low 52 minggu`, key: -d };
+      return bmOk(x) && d <= p.jarak && { txt: `${signPct(d)} dari low 52 minggu`, key: -d };
     },
   },
   {
     num: 20, id: "ichimoku", name: "Ichimoku Kinko Hyo",
-    rule: "BUY = 4 syarat: Tenkan > Kijun, close > Kumo, Kumo hijau, Chikou > close 26 hari lalu • tampil bila ≥ 3 syarat",
-    test: (x) => x.ichimoku >= 3 && { txt: x.ichimoku === 4 ? "BUY (4/4)" : "Hampir BUY (3/4)", key: x.ichimoku },
+    params: [pMava("syarat", "Syarat terpenuhi minimal", 3, 1, 4)],
+    rule: (p) => `BUY = 4 syarat: Tenkan > Kijun, close > Kumo, Kumo hijau, Chikou > close 26 hari lalu • tampil bila ≥ ${p.syarat} syarat`,
+    test: (x, p) => x.ichimoku >= p.syarat && { txt: `${x.ichimoku === 4 ? "BUY" : x.ichimoku === 3 ? "Hampir BUY" : "Sebagian"} (${x.ichimoku}/4)`, key: x.ichimoku },
   },
   {
     num: 30, id: "top_rank", name: "Top Rank",
-    rule: "Semua Emiten, urut nilai transaksi hari ini",
+    params: [],
+    rule: () => "Semua Emiten, urut nilai transaksi hari ini",
     test: (x) => ({ txt: fmtRp(x.value), key: x.value }),
   },
 ];
@@ -490,9 +513,16 @@ function computeMava(bars) {
   if (bars.length < 30) return [];
   const x = mavaContext(bars);
   return MAVA_SCANNERS.flatMap((sc) => {
-    const r = sc.test(x);
+    const r = sc.test(x, paramsOf(sc));
     return r ? [{ id: sc.id, ...r }] : [];
   });
+}
+
+// true bila bar terakhir adalah hari ini (WIB) dan bursa belum tutup (16.15): volumenya belum sehari penuh, jadi RVOL sementara.
+// shortcut: tidak memperkirakan volume sampai tutup; Profil Volume butuh data intraday (ADR 0002)
+function sessionRunning(barTime, now = Date.now()) {
+  const wib = (t) => new Date(t + 7 * 3600_000).toISOString();
+  return wib(barTime).slice(0, 10) === wib(now).slice(0, 10) && wib(now).slice(11, 16) < "16:15";
 }
 
 // Gabungkan metadata + bar harian 2 tahun jadi baris Emiten untuk UI.
@@ -502,6 +532,8 @@ function buildStock(meta, { meta: ym, bars }) {
   const prev = bars[last - 1]?.c ?? price;
   const flow = sampleFlow(meta.ticker, bars);
   return Object.assign(meta, {
+    flash: meta.price == null ? 0 : Math.sign(price - meta.price), // arah perubahan sejak refresh sebelumnya
+    partial: sessionRunning(bars[last].t),
     name: ym.shortName || ym.longName || meta.name || meta.ticker,
     bars, flow, hits: computeHits(bars, flow), mava: computeMava(bars),
     price,
@@ -557,5 +589,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, computeProbabilities, MAVA_SCANNERS, computeMava };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, sessionRunning, IDX_UNIVERSE };
 }

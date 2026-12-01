@@ -1,6 +1,6 @@
 // Cek kecil untuk perhitungan di public/data.js. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, computeMava } = require('./public/data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, computeMava, MAVA_SCANNERS, MAVA_BM, sessionRunning, IDX_UNIVERSE } = require('./public/data.js');
 
 // Broker Summary 2 hari terakhir: net buy dan net sell terpisah, urut nilai bersih, avg = nilai bersih / lembar bersih
 {
@@ -11,6 +11,15 @@ const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, params
   assert.strictEqual(bs.buy[0].avg, 120);
   assert.deepStrictEqual(bs.sell.map((r) => r.code), ['BB']);
   assert.strictEqual(bs.asing, -1);
+}
+
+// RVOL sementara hanya saat bar terakhir hari ini (WIB) dan belum 16.15
+{
+  const at = (iso) => Date.parse(iso + '+07:00');
+  assert.ok(sessionRunning(at('2026-03-02T09:00'), at('2026-03-02T11:00')));
+  assert.ok(!sessionRunning(at('2026-03-02T09:00'), at('2026-03-02T16:15')), 'bursa tutup');
+  assert.ok(!sessionRunning(at('2026-03-02T09:00'), at('2026-03-03T10:00')), 'bar kemarin');
+  assert.strictEqual(new Set(IDX_UNIVERSE.map((x) => x.ticker)).size, 45, '45 Emiten tanpa ganda');
 }
 
 // Baseline 20 Hari: buang 2 tertinggi dan 2 terendah dari 20 nilai
@@ -184,4 +193,16 @@ assert.strictEqual(webhookSecret(), null, 'tanpa token tidak ada rahasia yang bi
   assert.ok(!ids(broken).includes('under20_bm'), 'TBM tidak lolos #1');
   assert.match(computeMava(broken).find((h) => h.id === 'days_after_bm').txt, /TBM/);
   assert.ok(!ids([...base, day(104, 3e6)]).includes('days_after_bm'), 'tanpa BM');
+
+  // Parameter pengguna Scanner MAVA: mengubah angka mengubah hasil, rescan ikut menghitung ulang
+  SCANNER_PARAMS.under20_bm = { volPct: 2 };
+  assert.ok(!ids(quiet).includes('under20_bm'), 'Vol% 3 > batas pengguna 2');
+  const st = { bars: quiet, flow: { asing: quiet.map(() => 0), broker: {} }, hits: [], mava: [] };
+  delete SCANNER_PARAMS.under20_bm;
+  rescan([st]);
+  assert.ok(st.mava.some((h) => h.id === 'under20_bm'), 'rescan menghitung ulang MAVA');
+  SCANNER_PARAMS[MAVA_BM.id] = { kali: 20 }; // nilai BM 10,5x rata-rata
+  assert.ok(!ids(quiet).includes('days_after_bm'), 'pengali BM pengguna');
+  delete SCANNER_PARAMS[MAVA_BM.id];
+  for (const m of MAVA_SCANNERS) assert.ok(m.rule(paramsOf(m)) && m.params.every((d) => d.def >= d.min && d.def <= d.max), m.id);
 }

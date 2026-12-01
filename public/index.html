@@ -150,6 +150,11 @@
                 </div>
               </div>
 
+              <div class="card">
+                <div class="card-header"><h3 style="font-size:16px;font-weight:700;">Market Breadth</h3></div>
+                <div id="breadthBox"></div>
+              </div>
+
               <!-- Card B: Scanner Saham IDX -->
               <div class="card">
                 <div class="card-header">
@@ -227,6 +232,10 @@
             </div>
             <div class="scanner-tabs" id="mavaTabs"></div>
             <p class="mava-rule" id="mavaRule"></p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+              <button type="button" class="btn btn-secondary" id="mavaParams">Atur Scanner</button>
+              <button type="button" class="btn btn-secondary" id="mavaBmParams">Atur Big Money</button>
+            </div>
             <div class="table-wrap">
               <table class="scanner-table">
                 <thead>
@@ -241,7 +250,7 @@
                 <tbody id="mavaBody"></tbody>
               </table>
             </div>
-            <p class="muted-note" style="margin-top:10px;">BM (Big Money) di sini = candle hijau dengan nilai transaksi ≥ 5× rata-rata 20 hari sebelumnya. Ini perkiraan: ambang asli MAVA ada di server MAVA dan tidak dipublikasikan. SAV = Low hari BM. Hasil Scanner bukan rekomendasi beli atau jual.</p>
+            <p class="muted-note" style="margin-top:10px;">BM (Big Money) di sini = candle hijau dengan nilai transaksi ≥ <span id="mavaBmNote">5×</span> rata-rata 20 hari sebelumnya. Ini perkiraan: ambang asli MAVA ada di server MAVA dan tidak dipublikasikan. SAV = Low hari BM. Hasil Scanner bukan rekomendasi beli atau jual.</p>
             <p class="muted-note" style="margin-top:6px;">Belum ditampilkan karena butuh data server MAVA atau data fundamental dan kepemilikan: #2 Gold Think, #3 BM Excellent, #10 BUY Berulang, #14 Volume Inequality, #18 Order Block, #19 Trend BUY, #21 Chart Pattern, #22 Fibo Golden, #23 sampai #29, #31 Underwriter.</p>
           </div>
         </section>
@@ -338,7 +347,7 @@
       </div>
       <form id="paramsForm">
         <div id="paramsFields"></div>
-        <p class="muted-note" style="margin-top:10px;">Hanya berlaku untuk Anda. Probabilitas dihitung ulang dengan parameter baru.</p>
+        <p class="muted-note" style="margin-top:10px;">Hanya berlaku untuk Anda. Hasil Scanner dihitung ulang dengan parameter baru.</p>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary" id="paramsReset">Kembalikan bawaan</button>
           <button type="button" class="btn btn-secondary" onclick="closeModals()">Batal</button>
