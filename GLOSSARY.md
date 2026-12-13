@@ -1,12 +1,16 @@
 # stocks2
 
-Aplikasi pemantau dan scanner saham BEI untuk orang lain (investor ritel), gratis, menggantikan proyek Saham (lonjakan volume) dan Stocks1 (aktivitas broker) dalam satu produk. Tidak untuk transaksi: pengguna tidak bisa membeli atau menjual saham di sini. Data pasar adalah data akhir hari, tersedia setelah bursa tutup.
+Aplikasi pemantau dan scanner saham BEI untuk trading pribadi pemiliknya, dikunci PIN admin (ADR 0005), menggantikan proyek Saham (lonjakan volume) dan Stocks1 (aktivitas broker) dalam satu produk. Tidak untuk transaksi: pengguna tidak bisa membeli atau menjual saham di sini. Data pasar adalah data akhir hari, tersedia setelah bursa tutup.
 
 ## Language
 
 **Pengguna**:
-Orang yang masuk ke aplikasi dengan akun Telegram-nya. Tanpa masuk, orang hanya bisa melihat; Watchlist, Parameter Scanner, Kelompok Broker, dan Notifikasi miliknya sama di semua perangkat yang ia pakai.
-_Avoid_: User, akun, browser
+Pemilik aplikasi, satu-satunya orang yang memakainya. Masuk dengan PIN Admin. Watchlist dan Parameter Scanner-nya tersimpan di browser yang ia pakai.
+_Avoid_: User, akun, admin (untuk orangnya)
+
+**PIN Admin**:
+Angka rahasia yang membuka aplikasi. Hanya diatur di server (env `ADMIN_PIN`); mengganti PIN mengeluarkan semua sesi.
+_Avoid_: Password, kata sandi
 
 **Emiten**:
 Perusahaan yang sahamnya tercatat di BEI. "Saham" hanya dipakai untuk efeknya, misalnya lot saham.
@@ -37,16 +41,12 @@ Aturan bernama yang menyaring Emiten berdasarkan data pasar satu hari bursa. Apl
 _Avoid_: Sinyal, preset, screener, filter
 
 **Parameter Scanner**:
-Angka yang menentukan aturan sebuah Scanner, misalnya jumlah hari atau ambang RVOL. Setiap Scanner punya nilai bawaan, dan setiap pengguna boleh mengubahnya untuk dirinya sendiri; Alert, Notifikasi, dan Probabilitas pengguna itu mengikuti parameternya.
+Angka yang menentukan aturan sebuah Scanner, misalnya jumlah hari atau ambang RVOL. Setiap Scanner punya nilai bawaan, dan Pengguna boleh mengubahnya di browsernya; Alert dan Probabilitas di aplikasi mengikuti parameternya, Notifikasi memakai nilai bawaan.
 _Avoid_: Setting, preset, kriteria
 
 **Scanner Tersembunyi**:
 Scanner yang dipilih seorang Pengguna untuk tidak tampil di aplikasinya. Tidak memengaruhi Notifikasi.
 _Avoid_: Scanner nonaktif, Scanner mati
-
-**Scanner Senyap**:
-Scanner yang dipilih seorang Pengguna untuk tidak dikirim lewat Notifikasi. Tidak memengaruhi tampilan di aplikasi.
-_Avoid_: Mute, Scanner nonaktif
 
 **Alert**:
 Catatan di aplikasi bahwa sebuah Emiten lolos sebuah Scanner pada hari bursa tertentu.
@@ -61,11 +61,11 @@ Persentase kejadian historis, setelah Emiten lolos sebuah Scanner, yang harganya
 _Avoid_: Sinyal jual, sell
 
 **Notifikasi**:
-Pesan Telegram, ke chat pribadi seorang Pengguna atau ke Grup Telegram yang ia hubungkan, yang mengabarkan satu Alert untuk Emiten di Watchlist-nya beserta Probabilitasnya. Dikirim setiap hari bursa selama Emiten itu masih lolos, hanya untuk Scanner yang memakai data asli dan bukan Scanner Senyap, dan tetap dikirim walau Pengguna sedang keluar dari aplikasi.
+Pesan Telegram ke Grup Telegram yang mengabarkan Alert hari itu untuk Emiten universe: harga, High/Low, volume, nilai transaksi, Scanner yang dilolosi, dan Broker net buy terbesar. Dikirim setiap hari bursa setelah bursa tutup, hanya untuk Scanner yang memakai data asli; satu Emiten dan Scanner yang sama dikirim sekali per hari.
 _Avoid_: Alert, push, pemberitahuan
 
 **Grup Telegram**:
-Grup chat Telegram yang dihubungkan seorang Pengguna, yang menjadi admin grup itu saat menghubungkan, untuk ikut menerima Notifikasi dari Watchlist-nya. Satu Grup Telegram hanya terhubung ke satu Pengguna.
+Satu grup chat Telegram tujuan semua Notifikasi, diatur di server (env `TELEGRAM_CHAT_ID`). Bot harus menjadi anggota grup itu.
 _Avoid_: Grup (tanpa keterangan), channel, room
 
 **Akumulasi Asing**:
@@ -108,6 +108,18 @@ _Avoid_: False breakdown, shakeout
 Scanner pola Wyckoff: close menembus resistance range 20 hari bursa dengan RVOL 2 atau lebih.
 _Avoid_: SOS, breakout
 
+**Nilai Transaksi Besar**:
+Scanner untuk Emiten yang nilai transaksinya dalam satu hari bursa Rp50 miliar atau lebih.
+_Avoid_: High value, likuiditas tinggi
+
+**MA-5 + Broker Konsisten**:
+Scanner untuk Emiten yang close-nya di atas rata-rata close 5 hari bursa (MA-5) dan mendapat net buy dari satu Broker di setiap 5 hari bursa terakhir.
+_Avoid_: Broker konsisten (tanpa MA-5), MA5 akumulasi
+
+**Akumulasi Top 5 Broker**:
+Scanner untuk Emiten yang selama 5 hari bursa terakhir net buy gabungan 5 Broker pembeli terbesar mencapai 1,5 kali atau lebih net sell gabungan 5 Broker penjual terbesar.
+_Avoid_: Top 5 accumulation, bandar masuk
+
 **Wyckoff Akumulasi**:
 Scanner pola Wyckoff: selama sedikitnya 20 hari bursa harga tertinggi paling banyak 20% di atas harga terendah, dan rata-rata volume hari naik lebih besar daripada rata-rata volume hari turun. Tidak menilai siapa pembelinya.
 _Avoid_: Fase akumulasi, akumulasi (tanpa awalan)
@@ -127,10 +139,18 @@ Nilai transaksi bersih seorang Broker di sebuah Emiten selama sejumlah hari burs
 _Avoid_: Avg broker, harga modal bandar
 
 **Broker Summary**:
-Rekap beli dan jual per Broker untuk satu Emiten dalam satu hari bursa.
+Rekap beli dan jual per Broker untuk satu Emiten dalam satu periode: 1 hari (1D), 5 hari (1W), 20 hari bursa (1M), atau rentang tanggal pilihan Pengguna.
 _Avoid_: Brosum, data bandar
 
+**Broker Dominan**:
+Broker yang paling sering menjadi net buyer terbesar sebuah Emiten selama 60 hari bursa terakhir, dengan porsi lembarnya (beli + jual) dari semua Broker tercatat.
+_Avoid_: Broker terafiliasi, bandar utama
+
 ### Volume
+
+**Lot**:
+100 lembar saham, satuan volume Broker di aplikasi.
+_Avoid_: Lembar (untuk lot)
 
 **Volume Harian**:
 Total lembar saham sebuah Emiten yang diperdagangkan dalam satu hari bursa.

@@ -950,22 +950,23 @@ table.scanner-table {
 .stack-cell { display: flex; flex-direction: column; gap: 2px; }
 .hit-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .muted-note { font-size: 10.5px; color: var(--text-3); }
-/* Panel Telegram di Watchlist: subcard tenang, aksi di kanan; turun ke bawah teks di layar sempit */
-.tg-panel {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 16px;
-  padding: 12px 14px;
-  background: var(--bg-subcard);
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-}
-.tg-text { flex: 1 1 260px; color: var(--text-2); font-size: 12px; }
-.tg-text strong { color: var(--text); }
-.tg-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Layar PIN: menutup seluruh halaman, satu kartu kecil di tengah. Tanpa animasi (MOTION dial). */
+.lock-screen { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 16px; background: var(--bg-app); }
+.lock-screen[hidden] { display: none; }
+.lock-card { width: min(340px, 100%); padding: 24px; background: var(--bg-card); border: 1px solid var(--border-card); border-radius: var(--radius-card); }
+.lock-card .brand-title { font-size: 20px; }
+.lock-card .btn { width: 100%; margin-top: 4px; }
+.lock-error { min-height: 18px; margin: 8px 0 6px; font-size: 12px; color: var(--red-bright); }
+
+/* Kepala kolom yang bisa diurutkan: tampil seperti teks kepala kolom, panah = arah urutan aktif */
+.th-sort { font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; padding: 2px 0; text-align: inherit; }
+.th-sort:hover { color: var(--text); }
+.th-sort[data-arrow]:not([data-arrow=""])::after { content: " " attr(data-arrow); }
+
+/* Rentang tanggal Broker Summary dan subjudul di drawer */
+.range-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.range-row .input { color-scheme: dark; }
+.detail-sub { font-size: 12px; font-weight: 700; margin-top: 14px; }
 a.btn { text-decoration: none; }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .btn:disabled:active { transform: none; }
@@ -1029,7 +1030,7 @@ a.btn { text-decoration: none; }
 
 /* Tap target minimal 44px di layout mobile. min-height juga mengalahkan height inline. */
 @media (max-width: 1024px) {
-  .btn, .pill-tab, .pill-btn, .filter-chip, .sort-select, .input, .modal-close, .legend-item, .search-hit, .stock-link { min-height: 44px; }
+  .btn, .pill-tab, .pill-btn, .filter-chip, .sort-select, .input, .modal-close, .legend-item, .search-hit, .stock-link, .th-sort { min-height: 44px; }
   .star-btn, .modal-close { min-width: 44px; min-height: 44px; }
   .wl-remove { display: none !important; } /* hapus lewat halaman Watchlist atau drawer; tombol 18px tidak bisa disentuh tepat */
 }

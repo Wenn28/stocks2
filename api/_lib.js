@@ -1,54 +1,26 @@
-// Bersama untuk bot Telegram (sync, telegram, notify): Redis Upstash, API Telegram, validasi, HTTP.
-const { createHash } = require('node:crypto');
-const { SCANNERS } = require('../public/data.js');
+// Bersama untuk fungsi api/ dan scripts/: PIN admin + sesi, Redis Upstash, API Telegram, HTTP.
+const { createHash, createHmac, timingSafeEqual } = require('node:crypto');
 
-const KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const TICKER_RE = /^[A-Z0-9]{1,8}$/;
-const MAX_TICKERS = 200;
+// PIN admin hanya dari env ADMIN_PIN (Vercel: Settings > Environment Variables; lokal: file .env).
+// Sengaja tanpa nilai bawaan di kode: PIN di kode ikut terbaca siapa pun yang membuka repo.
+const SESSION_MS = 7 * 86_400_000;
+const sha = (s) => createHash('sha256').update(String(s)).digest();
+// Kunci tanda tangan diturunkan dari PIN, jadi mengganti PIN membatalkan semua sesi lama.
+const sign = (exp) => createHmac('sha256', sha(`sesi:${process.env.ADMIN_PIN}`)).update(String(exp)).digest('hex');
 
-// Server hanya menyimpan hash kunci browser, bukan kuncinya.
-const hashKey = (key) => createHash('sha256').update(key).digest('hex');
+const pinOk = (pin) => !!process.env.ADMIN_PIN && typeof pin === 'string' && timingSafeEqual(sha(pin), sha(process.env.ADMIN_PIN));
 
-// Isi sinkron dari browser -> bentuk bersih. Emiten, Scanner, dan parameter yang tidak dikenal dibuang.
-function cleanAccount(body) {
-  const b = body && typeof body === 'object' ? body : {};
-  const tickers = Array.isArray(b.tickers) ? b.tickers.filter((t) => typeof t === 'string' && TICKER_RE.test(t)) : [];
-  const ids = new Set(SCANNERS.map((s) => s.id));
-  const hidden = Array.isArray(b.hidden) ? b.hidden.filter((id) => ids.has(id)) : [];
-  const params = {};
-  for (const sc of SCANNERS) {
-    const user = b.params && typeof b.params === 'object' ? b.params[sc.id] : null;
-    if (!user || typeof user !== 'object') continue;
-    const p = {};
-    for (const d of sc.params) {
-      const v = Number(user[d.key]);
-      if (Number.isFinite(v)) p[d.key] = Math.min(d.max, Math.max(d.min, v));
-    }
-    if (Object.keys(p).length) params[sc.id] = p;
-  }
-  return { tickers: [...new Set(tickers)].slice(0, MAX_TICKERS), hidden: [...new Set(hidden)], params };
+// Token sesi = "<kedaluwarsa ms>.<hmac>", disimpan browser dan dikirim sebagai Authorization: Bearer.
+function makeToken(now = Date.now()) {
+  const exp = now + SESSION_MS;
+  return `${exp}.${sign(exp)}`;
 }
 
-// "/start abc" atau "/start@Bot abc" -> { cmd: "start", arg: "abc" }
-function parseCommand(text) {
-  const m = /^\/(\w+)(?:@\w+)?(?:\s+(\S+))?/.exec(typeof text === 'string' ? text.trim() : '');
-  return m ? { cmd: m[1].toLowerCase(), arg: m[2] || '' } : { cmd: '', arg: '' };
-}
-
-// Teks Notifikasi satu pengguna. rows = [{ ticker, close, chgPct, scanners: [nama] }]. Batas Telegram 4096 karakter.
-function buildMessage(rows, dateLabel, appUrl) {
-  const num = (n, d) => n.toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
-  const head = `SahamPulse: Alert ${dateLabel}`;
-  const tail = appUrl ? `\n\nBuka ${appUrl}` : '';
-  let body = '', shown = 0;
-  for (const r of rows) {
-    const line = `\n\n${r.ticker} Rp${num(r.close, 0)} (${r.chgPct >= 0 ? '+' : ''}${num(r.chgPct, 2)}%)\nLolos ${r.scanners.join(', ')}`;
-    if (head.length + body.length + line.length + tail.length + 60 > 4096) break;
-    body += line;
-    shown++;
-  }
-  const more = shown < rows.length ? `\n\nDan ${rows.length - shown} Emiten lain, lihat di aplikasi.` : '';
-  return head + body + more + tail;
+function authed(req) {
+  if (!process.env.ADMIN_PIN) return false;
+  const m = /^Bearer (\d{13})\.([0-9a-f]{64})$/.exec(req.headers.authorization || '');
+  if (!m || Number(m[1]) < Date.now()) return false;
+  return timingSafeEqual(Buffer.from(m[2], 'hex'), Buffer.from(sign(m[1]), 'hex'));
 }
 
 // Upstash Redis lewat REST: redis([cmd...], [cmd...]) -> hasil per perintah. Env dipasang integrasi Vercel.
@@ -69,21 +41,6 @@ async function redis(...cmds) {
   });
 }
 
-async function getUser(h) {
-  const [raw] = await redis(['GET', `user:${h}`]);
-  return raw ? JSON.parse(raw) : null;
-}
-
-// Lepas chat Telegram dari akun; Watchlist di server tetap ada sampai browser menghapusnya.
-async function unlinkUser(h) {
-  const u = await getUser(h);
-  const cmds = [['SREM', 'users', h]];
-  if (u?.chat) {
-    cmds.push(['DEL', `chat:${u.chat}`], ['SET', `user:${h}`, JSON.stringify({ ...u, chat: null })]);
-  }
-  await redis(...cmds);
-}
-
 // API Bot Telegram -> { ok, result } atau { ok: false, error_code, description }.
 async function tg(method, payload) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -96,10 +53,6 @@ async function tg(method, payload) {
   });
   return r.json();
 }
-
-// Rahasia webhook diturunkan dari token bot, jadi tidak perlu env var tambahan.
-// Tanpa token: null, sehingga tidak ada header yang cocok.
-const webhookSecret = () => process.env.TELEGRAM_BOT_TOKEN ? createHash('sha256').update(`webhook:${process.env.TELEGRAM_BOT_TOKEN}`).digest('hex') : null;
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(data));
@@ -119,4 +72,4 @@ async function readJson(req) {
   return s ? JSON.parse(s) : {};
 }
 
-module.exports = { KEY_RE, hashKey, cleanAccount, parseCommand, buildMessage, redis, getUser, unlinkUser, tg, webhookSecret, json, readJson };
+module.exports = { pinOk, makeToken, authed, redis, tg, json, readJson };

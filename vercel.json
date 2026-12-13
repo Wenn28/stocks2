@@ -2,11 +2,5 @@
   "framework": null,
   "buildCommand": "",
   "installCommand": "",
-  "outputDirectory": "public",
-  "functions": {
-    "api/notify.js": { "maxDuration": 60 }
-  },
-  "crons": [
-    { "path": "/api/notify", "schedule": "0 10 * * 1-5" }
-  ]
+  "outputDirectory": "public"
 }

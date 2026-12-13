@@ -8,7 +8,18 @@
   <link rel="icon" href="data:," />
 </head>
 <body>
-  <div class="app-shell">
+  <!-- Layar PIN: tampil sampai PIN benar. Data hanya lewat /api yang menolak request tanpa sesi PIN. -->
+  <div class="lock-screen" id="lockScreen">
+    <form class="lock-card" id="lockForm">
+      <h1 class="brand-title">SahamPulse</h1>
+      <label class="field-lbl" for="pinInput">PIN admin</label>
+      <input class="input tnum" id="pinInput" type="password" inputmode="numeric" autocomplete="current-password" maxlength="64" required />
+      <p class="lock-error" id="lockError" role="alert"></p>
+      <button type="submit" class="btn btn-primary">Buka SahamPulse</button>
+    </form>
+  </div>
+
+  <div class="app-shell" inert>
     <!-- Desktop Sidebar -->
     <aside class="sidebar">
       <div class="brand">
@@ -53,6 +64,7 @@
         <span class="brand-title">SahamPulse</span>
         <div style="display:flex;align-items:center;gap:8px;">
           <span class="badge badge-green">● Tertunda</span>
+          <button class="btn btn-secondary" style="height:30px;padding:0 10px;font-size:11px;" data-lock>Kunci</button>
           <button class="btn btn-primary" style="height:30px;padding:0 10px;font-size:11px;" onclick="openAddModal()">+ Watchlist</button>
         </div>
       </header>
@@ -86,6 +98,7 @@
             <span class="live-dot" style="width:6px;height:6px;"></span>
             <span>Auto Refresh</span>
           </button>
+          <button class="btn btn-secondary" data-lock>Kunci</button>
           <button class="btn btn-primary" onclick="openAddModal()">+ Tambah Watchlist</button>
         </div>
       </header>
@@ -160,7 +173,7 @@
                 <div class="card-header">
                   <div>
                     <h3 style="font-size:16px;font-weight:700;">Scanner</h3>
-                    <p style="font-size:11px;color:var(--text-3);margin-top:2px;">Emiten yang lolos Scanner pada hari bursa terakhir</p>
+                    <p style="font-size:11px;color:var(--text-3);margin-top:2px;">Hanya Emiten yang lolos Scanner pada hari bursa terakhir. Tab Semua menggabungkan semua Scanner yang tampil.</p>
                   </div>
                 </div>
 
@@ -171,9 +184,9 @@
                     <thead>
                       <tr>
                         <th>Emiten</th>
-                        <th class="right">Harga</th>
-                        <th class="right">Perubahan</th>
-                        <th>Volume</th>
+                        <th class="right" data-sort-th="price"><button type="button" class="th-sort" data-sort="price">Harga</button></th>
+                        <th class="right" data-sort-th="chgPct"><button type="button" class="th-sort" data-sort="chgPct">Perubahan</button></th>
+                        <th data-sort-th="value"><button type="button" class="th-sort" data-sort="value">Volume / Nilai</button></th>
                         <th>Scanner</th>
                         <th>Probabilitas</th>
                         <th class="center">Watch</th>
@@ -265,7 +278,6 @@
               </div>
               <button class="btn btn-primary" onclick="openAddModal()">+ Tambah Emiten</button>
             </div>
-            <div class="tg-panel" id="tgPanel" aria-live="polite"></div>
             <div class="wl-groups" id="wlFullGroupTabs" style="margin-top:16px;"></div>
             <div class="table-wrap" style="margin-top:14px;">
               <table class="scanner-table">

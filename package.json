@@ -2,7 +2,9 @@
   "name": "stocks2",
   "private": true,
   "scripts": {
-    "start": "node server.js",
-    "test": "node selftest.js"
+    "start": "node --env-file-if-exists=.env server.js",
+    "test": "node selftest.js",
+    "sync": "node --env-file-if-exists=.env scripts/sync.js",
+    "sync:mock": "node --env-file-if-exists=.env scripts/sync.js --mock"
   }
 }

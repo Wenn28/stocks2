@@ -7,7 +7,8 @@ let state = {
   wlGroup: "Semua",
   wlSort: "chg_desc",
   selectedTicker: "BBCA",
-  scannerTab: "lonjakan",
+  scannerTab: "all",
+  scanSort: null, // { key, dir } urutan tabel Scanner dashboard; null = urutan universe
   mavaTab: "under20_bm",
   simLive: true,
   watchlistTickers: [],
@@ -51,118 +52,49 @@ function saveState() {
       extraStocks,
     }));
   } catch {}
-  if (tgState.key) {
-    clearTimeout(tgSyncTimer);
-    tgSyncTimer = setTimeout(() => tgRequest("PUT").catch(() => {}), 1000); // beberapa perubahan beruntun = satu kiriman
-  }
 }
 
-// === TELEGRAM (Notifikasi) ===
-// Akun = kunci acak per browser. Server hanya menyimpan hash-nya bersama Watchlist dan Parameter Scanner.
-const TG_BOT = "Stocks2Plus_bot";
-const TG_STORE_KEY = "stocks2_tg";
-const tgState = { key: null, status: "none", link: "", error: "" }; // status: none | busy | waiting | linked | error
-let tgSyncTimer = null, tgPollTimer = null;
+// === KUNCI PIN (ADR 0005) ===
+// Token sesi dari /api/auth = "<kedaluwarsa ms>.<tanda tangan>". Halaman terkunci sampai token sah ada.
+const lockEl = document.getElementById("lockScreen");
+const tokenValid = () => {
+  try { return Number((localStorage.getItem(TOKEN_KEY) || "").split(".")[0]) > Date.now(); } catch { return false; }
+};
 
-try { tgState.key = localStorage.getItem(TG_STORE_KEY); } catch {}
-
-async function tgRequest(method) {
-  const r = await fetch("/api/sync", {
-    method,
-    headers: { "X-Sync-Key": tgState.key, "Content-Type": "application/json" },
-    body: method === "PUT" || method === "POST"
-      ? JSON.stringify({ tickers: state.watchlistTickers, params: state.scannerParams, hidden: state.hiddenScanners })
-      : undefined,
-  });
-  if (r.status === 404) { tgForget(); return { linked: false }; } // akun di server sudah tidak ada
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
-  return data;
+function showLock(msg = "") {
+  try { localStorage.removeItem(TOKEN_KEY); } catch {}
+  closeModals();
+  closeDetail();
+  document.getElementById("lockError").textContent = msg;
+  lockEl.hidden = false;
+  document.querySelector(".app-shell").inert = true;
+  document.getElementById("pinInput").focus();
 }
 
-function tgForget() {
-  tgState.key = null;
-  tgState.status = "none";
-  clearInterval(tgPollTimer);
-  try { localStorage.removeItem(TG_STORE_KEY); } catch {}
-  renderTelegram();
-}
+window.addEventListener("auth-required", () => { if (lockEl.hidden) showLock("Sesi habis. Masukkan PIN lagi."); });
+document.querySelectorAll("[data-lock]").forEach((b) => b.addEventListener("click", () => showLock()));
 
-async function tgConnect() {
-  tgState.status = "busy";
-  renderTelegram();
+document.getElementById("lockForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = e.target.querySelector("[type=submit]"), input = document.getElementById("pinInput");
+  const errEl = document.getElementById("lockError");
+  btn.disabled = true;
+  errEl.textContent = "";
   try {
-    if (!tgState.key) {
-      tgState.key = crypto.randomUUID();
-      localStorage.setItem(TG_STORE_KEY, tgState.key);
-    }
-    const { code, linked } = await tgRequest("POST");
-    if (linked) { tgState.status = "linked"; renderTelegram(); return; }
-    tgState.link = `https://t.me/${TG_BOT}?start=${code}`;
-    tgState.status = "waiting";
-    // cek tiap 4 detik selama 10 menit (umur kode) sampai pengguna menekan Start
-    const until = Date.now() + 600_000;
-    clearInterval(tgPollTimer);
-    tgPollTimer = setInterval(async () => {
-      if (Date.now() > until) { clearInterval(tgPollTimer); tgState.status = "none"; renderTelegram(); return; }
-      try {
-        if ((await tgRequest("GET")).linked) { clearInterval(tgPollTimer); tgState.status = "linked"; renderTelegram(); }
-      } catch {}
-    }, 4000);
-  } catch (e) {
-    tgState.status = "error";
-    tgState.error = e.message;
+    const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: input.value }) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `Server menjawab HTTP ${r.status}`);
+    localStorage.setItem(TOKEN_KEY, data.token);
+    input.value = "";
+    lockEl.hidden = true;
+    document.querySelector(".app-shell").inert = false;
+    refreshAll();
+  } catch (err) {
+    errEl.textContent = err.message === "Failed to fetch" ? "Server tidak bisa dihubungi." : err.message;
+    input.select();
   }
-  renderTelegram();
-}
-
-async function tgDisconnect() {
-  tgState.status = "busy";
-  renderTelegram();
-  try {
-    await tgRequest("DELETE");
-    tgForget();
-  } catch (e) {
-    tgState.status = "error";
-    tgState.error = e.message;
-    renderTelegram();
-  }
-}
-
-async function tgInit() {
-  if (!tgState.key) return renderTelegram();
-  tgState.status = "busy";
-  renderTelegram();
-  try {
-    const { linked } = await tgRequest("GET");
-    if (tgState.key) tgState.status = linked ? "linked" : "none";
-  } catch (e) {
-    tgState.status = "error";
-    tgState.error = e.message;
-  }
-  renderTelegram();
-}
-
-function renderTelegram() {
-  const el = document.getElementById("tgPanel");
-  const s = tgState.status;
-  const text = {
-    none: "Terima Notifikasi Alert Emiten di Watchlist ini lewat Telegram, tiap hari bursa sekitar pukul 17.00 WIB.",
-    busy: "Menghubungi server...",
-    waiting: `Buka Telegram dan tekan <strong>Start</strong> di @${TG_BOT}. Link berlaku 10 menit, halaman ini berubah sendiri setelah terhubung.`,
-    linked: "Terhubung ke Telegram. Notifikasi mengikuti Watchlist dan Parameter Scanner di browser ini. Scanner berbasis data contoh tidak dikirim.",
-    error: `Gagal menghubungi server (${esc(tgState.error)}).`,
-  }[s];
-  const actions = {
-    none: `<button class="btn btn-secondary" onclick="tgConnect()">Hubungkan Telegram</button>`,
-    busy: `<button class="btn btn-secondary" disabled>Hubungkan Telegram</button>`,
-    waiting: `<a class="btn btn-primary" href="${esc(tgState.link)}" target="_blank" rel="noopener">Buka Telegram</a>
-      <button class="btn btn-secondary" onclick="tgDisconnect()">Batal</button>`,
-    linked: `<button class="btn btn-secondary" onclick="tgDisconnect()">Putuskan Telegram</button>`,
-    error: `<button class="btn btn-secondary" onclick="${tgState.key ? "tgInit()" : "tgConnect()"}">Coba lagi</button>`,
-  }[s];
-  el.innerHTML = `<p class="tg-text">${text}</p><div class="tg-actions">${actions}</div>`;
-}
+  btn.disabled = false;
+});
 
 // Hanya Emiten yang datanya sudah termuat.
 function getAllStocks() {
@@ -547,7 +479,11 @@ function selectWatchStock(ticker) {
 }
 
 // === DRAWER DETAIL EMITEN ===
-const DETAIL_PERIODS = [[1, "Hari ini"], [5, "5 hari"], [20, "20 hari"]];
+const DETAIL_PERIODS = [[1, "1D"], [5, "1W"], [20, "1M"], ["custom", "Rentang"]]; // angka = jumlah hari bursa
+const isoDay = (t) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(t); // YYYY-MM-DD
+state.detailRange = null; // { from, to } YYYY-MM-DD untuk periode Rentang
+state.rekapSort = { key: "gross", dir: -1 };
+const DOMINANT_DAYS = 60;
 const fmtDay = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const drawerEl = document.getElementById("detailDrawer");
 const detailBody = document.getElementById("detailBody");
@@ -604,13 +540,89 @@ function historyHtml(s) {
 const signed = (n, f) => `${n >= 0 ? "+" : "−"}${f(Math.abs(n))}`;
 const rp = (n) => `Rp${fmtCompact(n)}`;
 
+// 1 lot = 100 lembar.
+const lot = (lembar) => fmtCompact(lembar / 100);
+
 function brokerRows(rows, color, max, emptyMsg) {
   if (!rows.length) return `<p class="muted-note" style="padding:8px 0;">${emptyMsg}</p>`;
   return rows.map((r) => `<div class="broker-row">
       <div class="top"><strong>${r.code}</strong><strong class="tnum" style="color:${color}">${signed(r.value, rp)}</strong></div>
       <div class="broker-bar"><span style="width:${Math.max(2, (Math.abs(r.value) / max) * 100)}%;background:${color};"></span></div>
-      <div class="top muted-note tnum"><span>${signed(r.lots, fmtCompact)} lbr</span><span>avg ${r.avg == null ? "-" : fmtNum(r.avg)}</span></div>
+      <div class="top muted-note tnum"><span>${signed(r.lots / 100, fmtCompact)} lot</span><span>avg ${r.avg == null ? "-" : fmtNum(r.avg)}</span></div>
     </div>`).join("");
+}
+
+// Indeks bar [from, to] periode Broker Summary; from > to bila rentang tanggal tidak berisi hari bursa.
+function periodRange(s) {
+  const last = s.bars.length - 1;
+  if (state.detailPeriod !== "custom") return [Math.max(0, last - state.detailPeriod + 1), last];
+  const days = s.bars.map((b) => isoDay(b.t));
+  const from = days.findIndex((d) => d >= state.detailRange.from);
+  return [from < 0 ? last + 1 : from, days.findLastIndex((d) => d <= state.detailRange.to)];
+}
+
+const sortBtn = (key, label, sort, attr, cls = "num") => {
+  const on = sort.key === key;
+  return `<th class="${cls}" aria-sort="${on ? (sort.dir > 0 ? "ascending" : "descending") : "none"}"><button type="button" class="th-sort" ${attr}="${key}" data-focus="${attr}-${key}">${label}${on ? (sort.dir > 0 ? " ▲" : " ▼") : ""}</button></th>`;
+};
+
+function rekapHtml(all) {
+  const { key, dir } = state.rekapSort;
+  const rows = [...all].sort((a, b) => (key === "code" ? a.code.localeCompare(b.code) : (a[key] ?? -Infinity) - (b[key] ?? -Infinity)) * dir);
+  return `<div class="history-table" style="max-height:none;"><table>
+      <thead><tr>${sortBtn("code", "Broker", state.rekapSort, "data-rekap", "")}${sortBtn("gross", "Total vol (lot)", state.rekapSort, "data-rekap")}${sortBtn("grossAvg", "Avg harga", state.rekapSort, "data-rekap")}</tr></thead>
+      <tbody>${rows.map((r) => `<tr><td><strong>${r.code}</strong></td><td class="num">${lot(r.gross)}</td><td class="num">${r.grossAvg == null ? "-" : fmtNum(r.grossAvg)}</td></tr>`).join("")}</tbody>
+    </table></div>`;
+}
+
+function brokerSectionHtml(s) {
+  const n = state.detailPeriod, [from, to] = periodRange(s);
+  const tabs = DETAIL_PERIODS.map(([d, label]) => `<button class="pill-tab ${n === d ? "active" : ""}" data-period="${d}" data-focus="p${d}" aria-pressed="${n === d}">${label}</button>`).join("");
+  const range = n === "custom" ? `<div class="range-row">
+      <div><label class="field-lbl" for="rangeFrom">Dari</label><input class="input" type="date" id="rangeFrom" data-range="from" data-focus="rfrom" min="${isoDay(s.bars[0].t)}" max="${isoDay(s.bars.at(-1).t)}" value="${state.detailRange.from}"></div>
+      <div><label class="field-lbl" for="rangeTo">Sampai</label><input class="input" type="date" id="rangeTo" data-range="to" data-focus="rto" min="${isoDay(s.bars[0].t)}" max="${isoDay(s.bars.at(-1).t)}" value="${state.detailRange.to}"></div>
+    </div>` : "";
+  const head = `<div class="card-header"><h3>Broker Summary</h3><span class="badge badge-amber">Data contoh</span></div>
+    <div class="period-tabs" role="group" aria-label="Periode Broker Summary">${tabs}</div>${range}`;
+  if (from > to) return `<section class="card detail-section">${head}<p class="muted-note" style="margin-top:12px;">Tidak ada hari bursa pada rentang tanggal ini. Pilih tanggal awal yang tidak lebih besar dari tanggal akhir.</p></section>`;
+  const bs = brokerSummary(s, from, to);
+  const max = Math.max(1, ...[...bs.buy, ...bs.sell].map((r) => Math.abs(r.value)));
+  return `<section class="card detail-section">${head}
+      <p class="muted-note tnum" style="margin-top:10px;">${fmtShort.format(s.bars[from].t)} sampai ${fmtShort.format(s.bars[to].t)} (${to - from + 1} hari bursa)</p>
+      <div class="broker-cols">
+        <div><h4 style="color:var(--green)">Top 5 net buy</h4>${brokerRows(bs.buy, "var(--green)", max, "Tidak ada Broker net buy pada periode ini.")}</div>
+        <div><h4 style="color:var(--red)">Top 5 net sell</h4>${brokerRows(bs.sell, "var(--red)", max, "Tidak ada Broker net sell pada periode ini.")}</div>
+      </div>
+      <p class="tnum" style="font-size:12px;margin-top:10px;">Net asing: <strong style="color:${bs.asing >= 0 ? "var(--green)" : "var(--red)"}">${signed(bs.asing / 100, fmtCompact)} lot</strong></p>
+      <h4 class="detail-sub">Rekap semua Broker</h4>
+      ${rekapHtml(bs.all)}
+      <p class="muted-note" style="margin-top:6px;">Data Broker dan asing masih data contoh sampai sumber Sectors dipasang. Top 5: avg = Harga Rata-rata Broker (nilai bersih ÷ lembar bersih). Rekap: total vol = lot beli + jual, avg harga = rata-rata semua transaksinya.</p>
+    </section>`;
+}
+
+function ma5Html(s) {
+  const last = s.bars.length - 1, ma = maAt(s.bars, last, 5), close = s.bars[last].c;
+  const buyers = consistentBuyers(s, last, 5);
+  const pos = ma == null ? "" : close > ma ? `<strong style="color:var(--green)">di atas</strong>` : close < ma ? `<strong style="color:var(--red)">di bawah</strong>` : "sama dengan";
+  return `<section class="card detail-section">
+      <div class="card-header"><h3>MA-5 dan Broker konsisten</h3><span class="badge badge-amber">Broker: data contoh</span></div>
+      <p class="tnum" style="font-size:12.5px;margin-top:10px;">${ma == null ? "Riwayat kurang dari 5 hari bursa." : `Close ${fmtNum(close)} ${pos} MA-5 ${fmtNum(Math.round(ma))}.`}</p>
+      <p style="font-size:12.5px;margin-top:8px;">Net buy di setiap 5 candle terakhir:
+        ${buyers.length ? `<span class="hit-list" style="display:inline-flex;">${buyers.map((c) => `<span class="badge badge-green">${c}</span>`).join("")}</span>` : `<span class="muted-note">tidak ada Broker.</span>`}</p>
+    </section>`;
+}
+
+function dominantHtml(s) {
+  const rows = dominantBrokers(s, s.bars.length - 1, DOMINANT_DAYS);
+  const days = Math.min(DOMINANT_DAYS, s.bars.length);
+  return `<section class="card detail-section">
+      <div class="card-header"><h3>Broker dominan</h3><span class="badge badge-amber">Data contoh</span></div>
+      <div class="history-table" style="max-height:none;"><table>
+        <thead><tr><th>Broker</th><th class="num">Hari net buy terbesar</th><th class="num">Porsi transaksi</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr><td><strong>${r.code}</strong></td><td class="num">${r.topDays} dari ${days}</td><td class="num">${fmtNum(r.share * 100, 1)}%</td></tr>`).join("")}</tbody>
+      </table></div>
+      <p class="muted-note" style="margin-top:6px;">${days} hari bursa terakhir. Urut jumlah hari Broker menjadi net buyer terbesar, lalu porsi lembar beli + jualnya dari semua Broker tercatat.</p>
+    </section>`;
 }
 
 function renderDetail() {
@@ -626,8 +638,6 @@ function renderDetail() {
   const last = s.bars[s.bars.length - 1], pos = s.chgPct >= 0;
   const inWl = state.watchlistTickers.includes(s.ticker);
   const hits = s.hits.filter((h) => !state.hiddenScanners.includes(h.id));
-  const n = state.detailPeriod, bs = brokerSummary(s, n);
-  const max = Math.max(1, ...[...bs.buy, ...bs.sell].map((r) => Math.abs(r.value)));
   const stat = (k, v) => `<div><div class="k">${k}</div><div class="v tnum">${v}</div></div>`;
 
   detailBody.innerHTML = `
@@ -662,18 +672,9 @@ function renderDetail() {
       <p class="muted-note" style="margin-top:8px;">${DISCLAIMER}</p>
     </section>
 
-    <section class="card detail-section">
-      <div class="card-header"><h3>Broker Summary</h3><span class="badge badge-amber">Data contoh</span></div>
-      <div class="period-tabs" role="group" aria-label="Periode Broker Summary">
-        ${DETAIL_PERIODS.map(([d, label]) => `<button class="pill-tab ${n === d ? "active" : ""}" data-period="${d}" data-focus="p${d}" aria-pressed="${n === d}">${label}</button>`).join("")}
-      </div>
-      <div class="broker-cols">
-        <div><h4 style="color:var(--green)">Net buy terbesar</h4>${brokerRows(bs.buy, "var(--green)", max, "Tidak ada Broker net buy pada periode ini.")}</div>
-        <div><h4 style="color:var(--red)">Net sell terbesar</h4>${brokerRows(bs.sell, "var(--red)", max, "Tidak ada Broker net sell pada periode ini.")}</div>
-      </div>
-      <p class="tnum" style="font-size:12px;margin-top:10px;">Net asing: <strong style="color:${bs.asing >= 0 ? "var(--green)" : "var(--red)"}">${signed(bs.asing, fmtCompact)} lbr</strong></p>
-      <p class="muted-note" style="margin-top:6px;">Data Broker dan asing masih data contoh sampai sumber Sectors dipasang. avg = Harga Rata-rata Broker selama periode ini.</p>
-    </section>`;
+    ${brokerSectionHtml(s)}
+    ${ma5Html(s)}
+    ${dominantHtml(s)}`;
   if (scrolled) detailBody.querySelector(".history-table").scrollTop = scrolled;
   if (keep) detailBody.querySelector(`[data-focus="${keep}"]`)?.focus();
 }
@@ -710,10 +711,28 @@ document.getElementById("detailBackdrop").addEventListener("click", closeDetail)
 document.getElementById("detailClose").addEventListener("click", closeDetail);
 drawerEl.addEventListener("click", (e) => {
   const p = e.target.closest("[data-period]");
-  if (p) { state.detailPeriod = Number(p.dataset.period); renderDetail(); }
+  if (p) {
+    const v = p.dataset.period, s = findStock(state.detailTicker);
+    state.detailPeriod = v === "custom" ? v : Number(v);
+    // Rentang pertama kali: 20 hari bursa terakhir, lalu pengguna mengubah tanggalnya
+    if (v === "custom" && !state.detailRange && s) state.detailRange = { from: isoDay(s.bars[Math.max(0, s.bars.length - 20)].t), to: isoDay(s.bars.at(-1).t) };
+    renderDetail();
+  }
+  const rk = e.target.closest("[data-rekap]");
+  if (rk) {
+    const key = rk.dataset.rekap;
+    state.rekapSort = { key, dir: state.rekapSort.key === key ? -state.rekapSort.dir : key === "code" ? 1 : -1 };
+    renderDetail();
+  }
   const h = e.target.closest("[data-history]");
   if (h) { state.historyDays = Number(h.dataset.history); detailBody.querySelector(".history-table").scrollTop = 0; renderDetail(); }
   if (e.target.closest("[data-detail-star]")) toggleWatchlist(state.detailTicker);
+});
+drawerEl.addEventListener("change", (e) => {
+  const r = e.target.closest("[data-range]");
+  if (!r || !r.value) return; // tanggal dikosongkan: tunggu sampai diisi lagi
+  state.detailRange = { ...state.detailRange, [r.dataset.range]: r.value };
+  renderDetail();
 });
 
 function toggleWatchlist(ticker, group = "Umum") {
@@ -745,7 +764,9 @@ document.getElementById("wlSortSelect").addEventListener("change", (e) => {
 // === SCANNER ===
 const DISCLAIMER = "Probabilitas adalah statistik historis, bukan rekomendasi beli atau jual.";
 const visibleScanners = () => SCANNERS.filter((sc) => !state.hiddenScanners.includes(sc.id));
-const stocksFor = (id) => getAllStocks().filter((s) => s.hits.some((h) => h.id === id));
+// id "all" = lolos minimal satu Scanner yang tampil. Emiten yang tidak lolos tidak pernah ditampilkan.
+const visibleHits = (s) => s.hits.filter((h) => !state.hiddenScanners.includes(h.id));
+const stocksFor = (id) => getAllStocks().filter((s) => (id === "all" ? visibleHits(s).length : s.hits.some((h) => h.id === id)));
 
 function probHtml(sc, hit) {
   if (sc.sample) return `<span class="muted-note">Butuh data asli</span>`;
@@ -762,7 +783,7 @@ function hitLabel(h) {
 }
 
 function volumeHtml(s) {
-  return `<span class="tnum" style="font-weight:700;">${fmtCompact(s.volume)} lbr</span>
+  return `<span class="tnum" style="font-weight:700;">${fmtCompact(s.volume)} lbr • ${rp(s.value)}</span>
     <span class="muted-note">RVOL ${rvolText(s)} • Asing ${s.asingNet >= 0 ? "+" : ""}${fmtCompact(s.asingNet)} (contoh)</span>${rvolBar(s)}`;
 }
 
@@ -789,21 +810,30 @@ function renderBreadth() {
 function renderDashScanner() {
   renderBreadth();
   const scanners = visibleScanners();
-  if (!scanners.some((sc) => sc.id === state.scannerTab)) state.scannerTab = scanners[0]?.id;
-  document.getElementById("dashScannerTabs").innerHTML = scanners.map((sc) =>
+  const tabs = [{ id: "all", name: "Semua" }, ...scanners];
+  if (!tabs.some((sc) => sc.id === state.scannerTab)) state.scannerTab = "all";
+  document.getElementById("dashScannerTabs").innerHTML = tabs.map((sc) =>
     `<button class="pill-tab ${state.scannerTab === sc.id ? "active" : ""}" data-scan="${sc.id}">${sc.name} (${stocksFor(sc.id).length})</button>`
   ).join("");
   document.querySelectorAll("#dashScannerTabs .pill-tab").forEach((btn) => btn.addEventListener("click", () => {
     state.scannerTab = btn.dataset.scan;
     renderDashScanner();
   }));
-  document.getElementById("navScannerCount").textContent = getAllStocks().filter((s) => s.hits.some((h) => !state.hiddenScanners.includes(h.id))).length;
+  document.getElementById("navScannerCount").textContent = stocksFor("all").length;
 
-  const sc = SCANNERS.find((x) => x.id === state.scannerTab);
-  const rows = sc ? stocksFor(sc.id) : [];
+  const sc = SCANNERS.find((x) => x.id === state.scannerTab); // undefined di tab Semua
+  const rows = scanners.length ? stocksFor(state.scannerTab) : [];
+  const { key, dir } = state.scanSort || {};
+  if (key) rows.sort((a, b) => (a[key] - b[key]) * dir);
+  document.querySelectorAll("[data-sort-th]").forEach((th) => {
+    const on = th.dataset.sortTh === key;
+    th.setAttribute("aria-sort", on ? (dir > 0 ? "ascending" : "descending") : "none");
+    th.querySelector("[data-sort]").dataset.arrow = on ? (dir > 0 ? "▲" : "▼") : "";
+  });
   const tbody = document.getElementById("dashScannerBody");
   if (rows.length === 0) {
-    const msg = dataStatusHtml() || (sc ? `Tidak ada Emiten yang lolos ${sc.name} hari ini.` : "Semua Scanner disembunyikan. Tampilkan lagi di halaman Scanner.");
+    const msg = dataStatusHtml() || (!scanners.length ? "Semua Scanner disembunyikan. Tampilkan lagi di halaman Scanner."
+      : `Tidak ada Emiten yang lolos ${sc ? sc.name : "Scanner mana pun"} hari ini.`);
     tbody.innerHTML = `<tr><td colspan="7" class="empty-note">${msg}</td></tr>`;
     return;
   }
@@ -815,13 +845,20 @@ function renderDashScanner() {
       <td class="tnum ${flashClass(r)}" style="text-align:right;font-weight:700;">${fmtNum(r.price)}</td>
       <td style="text-align:right;"><div class="chg-cell"><span class="badge ${pos ? "badge-green" : "badge-red"} tnum">${fmtPct(r.chgPct)}</span>${sparkSvg(r.spark, r.spark.at(-1) >= r.spark[0])}</div></td>
       <td><div class="stack-cell">${volumeHtml(r)}</div></td>
-      <td><div class="hit-list">${r.hits.map(hitLabel).join("")}</div></td>
-      <td><div class="stack-cell">${probHtml(sc, r.hits.find((h) => h.id === sc.id))}</div></td>
+      <td><div class="hit-list">${visibleHits(r).map(hitLabel).join("")}</div></td>
+      <td><div class="stack-cell">${sc ? probHtml(sc, r.hits.find((h) => h.id === sc.id)) : `<span class="muted-note">Pilih satu Scanner</span>`}</div></td>
       <td style="text-align:center;"><button class="star-btn ${inWl ? "active" : ""}" data-star="${r.ticker}" aria-label="${inWl ? "Hapus" : "Tambah"} ${r.ticker} ${inWl ? "dari" : "ke"} Watchlist">${inWl ? "★" : "☆"}</button></td>
     </tr>`;
   }).join("");
   tbody.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", () => toggleWatchlist(b.dataset.star)));
 }
+
+// Klik kepala kolom: urut menurun, klik lagi menaik.
+document.querySelectorAll("[data-sort]").forEach((b) => b.addEventListener("click", () => {
+  const key = b.dataset.sort;
+  state.scanSort = { key, dir: state.scanSort?.key === key ? -state.scanSort.dir : -1 };
+  renderDashScanner();
+}));
 
 // === HALAMAN SCANNER (semua Scanner sekaligus) ===
 function renderScannerToggles() {
@@ -856,7 +893,7 @@ function renderStudioGrid() {
           const pos = r.chgPct >= 0;
           const inWl = state.watchlistTickers.includes(r.ticker);
           const metric = hit.broker
-            ? `<span class="tnum" style="font-weight:700;">${hit.broker} • avg ${hit.avgPrice == null ? "-" : fmtNum(hit.avgPrice)}</span><span class="muted-note">avg ${hit.avgHari} hari</span><span class="muted-note tnum">net ${hit.brokerLots >= 0 ? "+" : ""}${fmtCompact(hit.brokerLots)} lbr</span>`
+            ? `<span class="tnum" style="font-weight:700;">${hit.broker} • avg ${hit.avgPrice == null ? "-" : fmtNum(hit.avgPrice)}</span><span class="muted-note">avg ${hit.avgHari} hari</span><span class="muted-note tnum">net hari ini ${signed(hit.brokerLots / 100, fmtCompact)} lot</span>`
             : `<span class="tnum" style="font-weight:700;">RVOL ${r.rvol == null ? "-" : fmtNum(r.rvol, 1)}</span><span class="muted-note tnum">${fmtCompact(r.volume)} lbr</span>`;
           return `<div class="studio-row">
             ${stockCell(r)}
@@ -970,7 +1007,7 @@ function renderMava() {
   tbody.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", () => toggleWatchlist(b.dataset.star)));
 }
 
-const SCANNER_METRIC = (sc) => (["akm_asing", "dis_asing", "lonjakan", "spring", "sos", "wyckoff"].includes(sc.id) ? "RVOL" : "BROKER");
+const SCANNER_METRIC = (sc) => (["akm_asing", "dis_asing", "lonjakan", "nilai_besar", "spring", "sos", "wyckoff"].includes(sc.id) ? "RVOL" : "BROKER");
 
 document.getElementById("mavaParams").addEventListener("click", () => openParamsModal(state.mavaTab));
 document.getElementById("mavaBmParams").addEventListener("click", () => openParamsModal(MAVA_BM.id));
@@ -1009,7 +1046,7 @@ searchInput.addEventListener("input", () => {
   searchTimer = setTimeout(async () => {
     let remote;
     try {
-      const r = await fetch(`/api/search?q=${encodeURIComponent(raw)}`);
+      const r = await apiFetch(`/api/search?q=${encodeURIComponent(raw)}`);
       if (!r.ok) throw new Error();
       remote = await r.json();
     } catch {
@@ -1206,7 +1243,7 @@ document.getElementById("simToggleBtn").addEventListener("click", () => {
 let lastRefresh = Date.now();
 function tickMarket() {
   document.getElementById("sidebarClock").textContent = `${fmtTime.format(new Date())} WIB`;
-  if (state.simLive && Date.now() - lastRefresh >= 60_000) {
+  if (state.simLive && lockEl.hidden && Date.now() - lastRefresh >= 60_000) {
     lastRefresh = Date.now();
     refreshAll();
   }
@@ -1226,7 +1263,12 @@ loadState();
 const initialView = new URLSearchParams(window.location.search).get("view") || window.location.hash.slice(1);
 if (["dashboard", "watchlist", "scanner", "mava"].includes(initialView)) switchView(initialView);
 renderIHSGChart(null);
-refreshAll();
-tgInit();
+if (tokenValid()) {
+  lockEl.hidden = true;
+  document.querySelector(".app-shell").inert = false;
+  refreshAll();
+} else {
+  showLock();
+}
 tickMarket();
 setInterval(tickMarket, 1000);

@@ -22,8 +22,21 @@ const IHSG_TF = {
 };
 const IHSG_DATASETS = {}; // diisi loadIhsg(tf)
 
+// Semua data lewat /api butuh token sesi PIN (ADR 0005). 401 = sesi habis: app.js menampilkan layar PIN.
+const TOKEN_KEY = "sahampulse_token";
+async function apiFetch(url) {
+  let token = "";
+  try { token = localStorage.getItem(TOKEN_KEY) || ""; } catch {}
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (r.status === 401) {
+    window.dispatchEvent(new Event("auth-required"));
+    throw new Error("Masukkan PIN");
+  }
+  return r;
+}
+
 async function fetchChart(symbol, range, interval) {
-  const r = await fetch(`/api/chart?s=${encodeURIComponent(symbol)}&range=${range}&interval=${interval}`);
+  const r = await apiFetch(`/api/chart?s=${encodeURIComponent(symbol)}&range=${range}&interval=${interval}`);
   if (!r.ok) throw new Error(`${symbol}: HTTP ${r.status}`);
   return parseChart(symbol, await r.json());
 }
@@ -56,7 +69,7 @@ function rvolAt(bars, i) {
 }
 
 // === DATA CONTOH ASING & BROKER ===
-const SAMPLE_BROKERS = ["YP", "CC", "PD", "BK", "AK", "ZP"];
+const SAMPLE_BROKERS = ["YP", "CC", "PD", "BK", "AK", "ZP", "MG", "KZ"];
 
 function seededRandom(seed) {
   let x = 0;
@@ -69,7 +82,8 @@ function seededRandom(seed) {
   };
 }
 
-// Net lembar per hari (positif = net buy). Deterministik per kode Emiten. Bukan data asli.
+// Per hari: net lembar dan nilai bersih (positif = net buy), plus lembar dan nilai beli + jual (gross).
+// Deterministik per kode Emiten. Bukan data asli.
 function sampleFlow(ticker, bars) {
   const rnd = seededRandom(ticker);
   const drift = () => (rnd() - 0.5) * 0.08; // kecenderungan tiap pihak, supaya ada rangkaian beli/jual beruntun
@@ -80,7 +94,8 @@ function sampleFlow(ticker, bars) {
   for (const code of SAMPLE_BROKERS) {
     broker[code] = bars.map((b) => {
       const lots = Math.round(b.v * (brokerBias[code] + (rnd() - 0.5) * 0.25));
-      return { lots, value: lots * b.c * (0.99 + rnd() * 0.02) };
+      const gross = Math.abs(lots) + Math.round(b.v * rnd() * 0.06);
+      return { lots, value: lots * b.c * (0.99 + rnd() * 0.02), gross, grossValue: gross * b.c * (0.99 + rnd() * 0.02) };
     });
   }
   return { asing, broker };
@@ -93,15 +108,40 @@ function brokerAvgPrice(days, i, n = 20) {
   return lots === 0 ? null : sum(w.map((d) => d.value)) / lots;
 }
 
-// Broker Summary n hari bursa terakhir: maks 3 Broker net buy dan 3 net sell, urut nilai bersih, plus net asing.
-function brokerSummary({ flow }, n) {
-  const last = flow.asing.length - 1, from = Math.max(0, last - n + 1);
-  const rows = Object.entries(flow.broker).map(([code, d]) => {
-    const w = d.slice(from, last + 1);
-    return { code, lots: sum(w.map((x) => x.lots)), value: sum(w.map((x) => x.value)), avg: brokerAvgPrice(d, last, n) };
+// Broker Summary hari ke-from sampai ke-to: semua Broker (tabel rekap), 5 net buy dan 5 net sell terbesar
+// urut nilai bersih, plus net asing. avg = Harga Rata-rata Broker; grossAvg = rata-rata harga semua transaksinya.
+function brokerSummary({ flow }, from, to) {
+  const all = Object.entries(flow.broker).map(([code, d]) => {
+    const w = d.slice(from, to + 1);
+    const lots = sum(w.map((x) => x.lots)), value = sum(w.map((x) => x.value)), gross = sum(w.map((x) => x.gross));
+    return { code, lots, value, avg: lots === 0 ? null : value / lots, gross, grossAvg: gross ? sum(w.map((x) => x.grossValue)) / gross : null };
   });
-  const top = (sign) => rows.filter((r) => Math.sign(r.lots) === sign).sort((a, b) => sign * (b.value - a.value)).slice(0, 3);
-  return { buy: top(1), sell: top(-1), asing: sum(flow.asing.slice(from, last + 1)) };
+  const top = (sign) => all.filter((r) => Math.sign(r.lots) === sign).sort((a, b) => sign * (b.value - a.value)).slice(0, 5);
+  return { all, buy: top(1), sell: top(-1), asing: sum(flow.asing.slice(from, to + 1)) };
+}
+
+// Broker yang net buy di setiap hari dari n hari bursa sampai hari ke-i.
+const consistentBuyers = ({ flow }, i, n = 5) =>
+  i < n - 1 ? [] : Object.keys(flow.broker).filter((c) => flow.broker[c].slice(i - n + 1, i + 1).every((x) => x.lots > 0));
+
+// Rata-rata close n hari sampai hari ke-i; null bila riwayat kurang.
+const maAt = (bars, i, n) => (i < n - 1 ? null : avg(bars.slice(i - n + 1, i + 1).map((b) => b.c)));
+
+// Broker Dominan selama `days` hari bursa sampai hari ke-to: berapa hari ia net buyer terbesar,
+// dan porsi lembarnya (beli + jual) dari semua Broker tercatat. Urut hari dominan, lalu porsi.
+function dominantBrokers({ flow }, to, days = 60) {
+  const from = Math.max(0, to - days + 1), codes = Object.keys(flow.broker);
+  const topDays = Object.fromEntries(codes.map((c) => [c, 0]));
+  for (let k = from; k <= to; k++) {
+    const best = codes.reduce((a, c) => (flow.broker[c][k].lots > flow.broker[a][k].lots ? c : a));
+    if (flow.broker[best][k].lots > 0) topDays[best]++;
+  }
+  const gross = Object.fromEntries(codes.map((c) => [c, sum(flow.broker[c].slice(from, to + 1).map((x) => x.gross))]));
+  const total = sum(Object.values(gross)) || 1;
+  return codes
+    .map((code) => ({ code, topDays: topDays[code], share: gross[code] / total }))
+    .sort((a, b) => b.topDays - a.topDays || b.share - a.share)
+    .slice(0, 5);
 }
 
 const allSigns = (arr, sign) =>arr.every((x) => Math.sign(x) === sign);
@@ -123,6 +163,12 @@ const SCANNERS = [
     ],
     rule: (p) => `RVOL ≥ ${fmtP(p.rvol)} dan nilai transaksi ≥ Rp${fmtP(p.nilai)} miliar`,
     test: ({ bars }, i, p) => (rvolAt(bars, i) ?? 0) >= p.rvol && bars[i].c * bars[i].v >= p.nilai * 1e9,
+  },
+  {
+    id: "nilai_besar", name: "Nilai Transaksi Besar",
+    params: [{ key: "nilai", label: "Nilai transaksi minimal (Rp miliar)", def: 50, min: 1, max: 5000, step: 1 }],
+    rule: (p) => `Nilai transaksi ≥ Rp${fmtP(p.nilai)} miliar`,
+    test: ({ bars }, i, p) => bars[i].c * bars[i].v >= p.nilai * 1e9,
   },
   {
     id: "spring", name: "Spring",
@@ -177,6 +223,28 @@ const SCANNERS = [
     params: [pHari(3, 10, "Hari net sell berturut-turut"), pAvg],
     rule: (p) => `Satu Broker net sell ${p.hari} hari bursa berturut-turut`,
     test: (ctx, i, p) => brokerWhere(ctx, i, (d) => i >= p.hari - 1 && allSigns(d.slice(i - p.hari + 1, i + 1).map((x) => x.lots), -1)),
+  },
+  {
+    id: "ma5_broker", name: "MA-5 + Broker Konsisten", sample: true,
+    params: [pHari(5, 10, "Hari net buy berturut-turut"), pAvg],
+    rule: (p) => `Close di atas MA-5 dan satu Broker net buy ${p.hari} hari bursa berturut-turut`,
+    test: (ctx, i, p) => i >= p.hari - 1 && ctx.bars[i].c > (maAt(ctx.bars, i, 5) ?? Infinity)
+      && brokerWhere(ctx, i, (d) => d.slice(i - p.hari + 1, i + 1).every((x) => x.lots > 0)),
+  },
+  {
+    id: "top5_akm", name: "Akumulasi Top 5 Broker", sample: true,
+    params: [
+      pHari(5, 20, "Jendela hari"),
+      { key: "rasio", label: "Net buy 5 pembeli terbesar ÷ net sell 5 penjual terbesar, minimal", def: 1.5, min: 1, max: 10, step: 0.1 },
+      pAvg,
+    ],
+    rule: (p) => `Selama ${p.hari} hari, net buy 5 Broker pembeli terbesar ≥ ${fmtP(p.rasio)}× net sell 5 Broker penjual terbesar`,
+    test: ({ flow }, i, p) => {
+      if (i < p.hari - 1) return false;
+      const s = brokerSummary({ flow }, i - p.hari + 1, i);
+      const buy = sum(s.buy.map((r) => r.lots)), sell = -sum(s.sell.map((r) => r.lots));
+      return buy > 0 && buy >= p.rasio * sell && { broker: s.buy[0].code };
+    },
   },
   ...["akm_pasif", "dis_pasif"].map((id) => {
     const buy = id === "akm_pasif";
@@ -589,5 +657,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, sessionRunning, IDX_UNIVERSE };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, consistentBuyers, maAt, dominantBrokers, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, sessionRunning, IDX_UNIVERSE };
 }

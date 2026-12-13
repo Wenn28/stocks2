@@ -1,5 +1,7 @@
 // Proxy Yahoo Finance bersama untuk server.js (lokal) dan fungsi Vercel di api/.
 // Awalan _ membuat Vercel tidak menjadikan file ini endpoint.
+const { authed, json } = require('./_lib.js');
+
 const RANGES = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y', '2y', 'ytd']);
 const INTERVALS = new Set(['5m', '15m', '30m', '1d', '1wk']);
 const cache = new Map(); // url -> {at, body}; 60 detik supaya refresh berulang tidak kena 429
@@ -27,8 +29,9 @@ function search(params, res) {
       .map((x) => ({ ticker: x.symbol.slice(0, -3), name: x.shortname || x.longname || x.symbol }))));
 }
 
-// s-maxage: CDN Vercel menyimpan jawaban 60 detik, jadi banyak pengunjung tidak berarti banyak request ke Yahoo.
-const OK_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'public, s-maxage=60' };
+// no-store: data di balik PIN tidak disimpan CDN (bisa diberikan ke request tanpa token) maupun browser
+// (sesi habis tidak terdeteksi selama jawaban lama masih dipakai). Cache 60 detik di server sudah menahan 429 Yahoo.
+const OK_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 
 async function proxy(url, res, transform = (b) => b) {
   const hit = cache.get(url);
@@ -49,7 +52,7 @@ async function proxy(url, res, transform = (b) => b) {
   }
 }
 
-// Handler Vercel: (req, res) -> jalankan fn dengan query string request.
-const handler = (fn) => (req, res) => fn(new URL(req.url, 'http://localhost').searchParams, res);
+// Handler Vercel: (req, res) -> tolak tanpa sesi PIN, lalu jalankan fn dengan query string request.
+const handler = (fn) => (req, res) => (authed(req) ? fn(new URL(req.url, 'http://localhost').searchParams, res) : json(res, 401, { error: 'Masukkan PIN' }));
 
 module.exports = { chart, search, handler };

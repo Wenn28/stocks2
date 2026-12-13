@@ -1,5 +1,7 @@
 # Login hanya dengan Telegram
 
+Digantikan oleh ADR 0005 (web pribadi dengan PIN, Alert ke satu Grup Telegram).
+
 Pengguna masuk ke SahamPulse dengan akun Telegram-nya, bukan dengan Google, email, atau password. Akun Telegram sekaligus menjadi tujuan Notifikasi, jadi Pengguna tidak perlu menghubungkan chat dalam langkah terpisah, dan aplikasi tidak perlu menyimpan password atau email. Watchlist, Parameter Scanner, dan Notifikasi ikut ke semua perangkat yang dipakai Pengguna itu.
 
 ## Consequences
