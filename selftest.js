@@ -1,6 +1,6 @@
 // Cek kecil untuk perhitungan di public/data.js, PIN di api/, dan batch Alert di scripts/. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, consistentBuyers, maAt, dominantBrokers, computeMava, MAVA_SCANNERS, MAVA_BM, sessionRunning, IDX_UNIVERSE } = require('./public/data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeMava, MAVA_SCANNERS, MAVA_BM, IDX_UNIVERSE } = require('./public/data.js');
 
 // Broker Summary hari ke-1 sampai ke-2: net buy dan net sell terpisah, urut nilai bersih, avg = nilai bersih / lembar bersih
 const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) => ({ lots, value, gross, grossValue });
@@ -44,13 +44,19 @@ const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) =>
   assert.strictEqual(maAt(bars, 3, 5), null);
 }
 
-// RVOL sementara hanya saat bar terakhir hari ini (WIB) dan belum 16.15
+assert.strictEqual(new Set(IDX_UNIVERSE.map((x) => x.ticker)).size, 45, '45 Emiten tanpa ganda');
+
+// brokerCtx: Volume Harian = lot beli semua Broker; Harga Rata-rata Transaksi = nilai beli / lembar beli,
+// hari tanpa transaksi memakai harga hari sebelumnya; Net Asing lot -> lembar, null tetap null
 {
-  const at = (iso) => Date.parse(iso + '+07:00');
-  assert.ok(sessionRunning(at('2026-03-02T09:00'), at('2026-03-02T11:00')));
-  assert.ok(!sessionRunning(at('2026-03-02T09:00'), at('2026-03-02T16:15')), 'bursa tutup');
-  assert.ok(!sessionRunning(at('2026-03-02T09:00'), at('2026-03-03T10:00')), 'bar kemarin');
-  assert.strictEqual(new Set(IDX_UNIVERSE.map((x) => x.ticker)).size, 45, '45 Emiten tanpa ganda');
+  const ctx = brokerCtx([
+    { date: '2026-12-16', f: 2, b: { AA: [10, 100_000, 10, 100_000], BB: [-10, -100_000, 10, 100_000] } }, // AA beli 10 lot @100 dari BB
+    { date: '2026-12-17', f: null, b: {} },
+  ]);
+  assert.deepStrictEqual(ctx.bars.map((b) => [b.v, b.value, b.c]), [[1000, 100_000, 100], [0, 0, 100]]);
+  assert.deepStrictEqual(ctx.flow.asing, [200, null]);
+  assert.deepStrictEqual(ctx.flow.broker.BB[0], { lots: -1000, value: -100_000, gross: 1000, grossValue: 100_000 });
+  assert.deepStrictEqual(ctx.flow.broker.AA[1], { lots: 0, value: 0, gross: 0, grossValue: 0 });
 }
 
 // Baseline 20 Hari: buang 2 tertinggi dan 2 terendah dari 20 nilai
@@ -78,8 +84,9 @@ assert.match(evaluate(steady, { up: 0.9, down: 0.3 }).reason, /Belum lolos/, 'ti
 const drifting = Array.from({ length: 40 }, (_, t) => ev(t < 28 ? 'up' : 'down', t)); // train semua up, test semua down
 assert.match(evaluate(drifting, { up: 0.3, down: 0.3 }).reason, /Belum lolos/, 'tidak terkalibrasi');
 
-// Scanner harga
-const sc = (id) => SCANNERS.find((s) => s.id === id);
+// Scanner harga (disembunyikan, ADR 0006; kodenya tetap diuji supaya bisa dinyalakan lagi)
+assert.deepStrictEqual(SCANNERS.map((s) => s.id), ['akm_pasif', 'dis_pasif', 'beli_masif', 'jual_masif'], 'hanya 4 Scanner aktif');
+const sc = (id) => ALL_SCANNERS.find((s) => s.id === id);
 const run = (id, ctx, i) => sc(id).test(ctx, i, paramsOf(sc(id)));
 const surge = [...flat, bar(100, 60_000_000)]; // RVOL 60000, nilai Rp6 M
 assert.ok(run('lonjakan', { bars: surge }, 40));
@@ -92,7 +99,7 @@ const sos = [...flat, bar(110, 3000)];
 assert.ok(run('sos', { bars: sos }, 40));
 assert.ok(!run('sos', { bars: [...flat, bar(110, 1000)] }, 40), 'butuh RVOL >= 2');
 
-// Scanner Broker baru (data contoh): MA-5 + Broker Konsisten, Akumulasi Top 5 Broker
+// Scanner Broker yang disembunyikan: MA-5 + Broker Konsisten, Akumulasi Top 5 Broker
 {
   const up = [100, 100, 100, 100, 100, 110].map((c) => bar(c));
   const buyAll = (n) => Array.from({ length: n }, () => d(10, 1000));
@@ -113,25 +120,42 @@ assert.strictEqual(paramsOf(sc('sos')).rvol, 20, 'dijepit ke max');
 delete SCANNER_PARAMS.sos;
 assert.ok(run('sos', { bars: sos }, 40), 'kembali ke bawaan');
 assert.ok(sc('lonjakan').rule(paramsOf(sc('lonjakan'))).includes('3,5'));
-for (const s of SCANNERS) assert.ok(s.rule(paramsOf(s)) && s.params.every((p) => p.def >= p.min && p.def <= p.max), s.id);
+for (const s of ALL_SCANNERS) assert.ok(s.rule(paramsOf(s)) && s.params.every((p) => p.def >= p.min && p.def <= p.max), s.id);
+
+// 4 Scanner aktif dari hari Broker: AA beli 5 lot dari BB @100 setiap hari, volume rata (RVOL 1), harga diam
+const steadyDays = (n, last = '2026-12-18') => Array.from({ length: n }, (_, k) => ({
+  date: new Date(Date.parse(last) - (n - 1 - k) * 86_400_000).toISOString().slice(0, 10),
+  f: 1, b: { AA: [5, 50_000, 5, 50_000], BB: [-5, -50_000, 5, 50_000] },
+}));
+{
+  const ids = (days) => computeHits(brokerCtx(days)).map((h) => [h.id, h.broker]);
+  assert.deepStrictEqual(ids(steadyDays(30)), [['akm_pasif', 'AA'], ['dis_pasif', 'BB'], ['beli_masif', 'AA'], ['jual_masif', 'BB']]);
+  assert.deepStrictEqual(ids(steadyDays(29)).map(([id]) => id), ['beli_masif', 'jual_masif'], 'Pasif butuh 10 hari + Baseline 20 Hari = 30 hari bursa');
+  const moving = steadyDays(30).map((d, k) => ({ ...d, b: { AA: [5, 50_000 + k * 500, 5, 50_000 + k * 500], BB: [-5, -50_000 - k * 500, 5, 50_000 + k * 500] } }));
+  assert.ok(!ids(moving).some(([id]) => id === 'akm_pasif'), 'Harga Rata-rata Transaksi naik 120 -> 129 dalam jendela 10 hari: bergerak > 5%');
+  // volume 21 lot: AA net buy 1 lot (< 20%), CC net buy 20 lot (>= 20%) -> Beli Masif lewat CC
+  const big = [{ date: '2026-12-18', f: 0, b: { AA: [1, 100, 1, 100], BB: [-1, -100, 1, 100], CC: [20, 2000, 20, 2000], DD: [-20, -2000, 20, 2000] } }];
+  assert.deepStrictEqual(ids(big).filter(([id]) => id === 'beli_masif'), [['beli_masif', 'CC']]);
+}
 
 // Harga Rata-rata Broker net: (nilai beli - nilai jual) / (lembar beli - lembar jual)
 assert.strictEqual(brokerAvgPrice([{ lots: 100, value: 10000 }, { lots: -50, value: -4000 }], 1), 120);
 assert.strictEqual(brokerAvgPrice([{ lots: 10, value: 1000 }, { lots: -10, value: -1100 }], 1), null);
 assert.strictEqual(brokerAvgPrice([{ lots: 100, value: 10000 }, { lots: 100, value: 30000 }], 1, 1), 300, 'jendela 1 hari');
 
-// buildStock memberi hits dan RVOL; data contoh Broker punya 8 kode dengan gross >= |net|
-const s = buildStock({ ticker: 'TEST' }, { meta: { regularMarketPrice: 100, regularMarketTime: 1 }, bars: surge });
-assert.ok(s.hits.some((h) => h.id === 'lonjakan'));
+// buildStock: RVOL dari bar harga, hits dan Net Asing dari hari Broker; tanpa hari Broker tidak ada hits
+const s = buildStock({ ticker: 'TEST' }, { meta: { regularMarketPrice: 100, regularMarketTime: 1 }, bars: surge }, steadyDays(30));
+assert.deepStrictEqual(s.hits.map((h) => h.id), ['akm_pasif', 'dis_pasif', 'beli_masif', 'jual_masif']);
 assert.strictEqual(Math.round(s.rvol), 60000);
-assert.strictEqual(s.name, 'TEST', 'tanpa nama Yahoo: kode Emiten');
-assert.deepStrictEqual(Object.keys(s.flow.broker), ['YP', 'CC', 'PD', 'BK', 'AK', 'ZP', 'MG', 'KZ']);
-assert.ok(Object.values(s.flow.broker).every((days) => days.every((x) => x.gross >= Math.abs(x.lots))));
-assert.strictEqual(buildStock({ ticker: 'X' }, { meta: { shortName: 'Bank X Tbk', regularMarketPrice: 1, regularMarketTime: 1 }, bars: surge }).name, 'Bank X Tbk');
-SCANNER_PARAMS.lonjakan = { nilai: 100 }; // Rp100 miliar, di atas nilai transaksi Rp6 miliar
+assert.strictEqual(s.asingNet, 100, 'Net Asing 1 lot = 100 lembar');
+assert.strictEqual(s.brokerLoad.days.length, 30, 'drawer memakai hari Broker yang sama');
+assert.strictEqual(s.name, 'TEST', 'tanpa nama perusahaan: kode Emiten');
+const bare = buildStock({ ticker: 'X' }, { meta: { shortName: 'Bank X Tbk', regularMarketPrice: 1, regularMarketTime: 1 }, bars: surge });
+assert.deepStrictEqual([bare.name, bare.hits, bare.asingNet, bare.brokerLoad], ['Bank X Tbk', [], null, undefined]);
+SCANNER_PARAMS.akm_pasif = { minHari: 11 }; // lebih dari jendela 10 hari: tidak mungkin lolos
 rescan([s]);
-assert.ok(!s.hits.some((h) => h.id === 'lonjakan'), 'rescan memakai parameter baru');
-delete SCANNER_PARAMS.lonjakan;
+assert.ok(!s.hits.some((h) => h.id === 'akm_pasif'), 'rescan memakai parameter baru');
+delete SCANNER_PARAMS.akm_pasif;
 
 const ds = buildIhsg({ meta: { chartPreviousClose: 99, regularMarketTime: 1 }, bars: flat }, '1M');
 assert.strictEqual(ds.series.length, ds.ma20.length);
@@ -184,33 +208,60 @@ process.env.ADMIN_PIN = '111111';
 assert.ok(!authed(as(tok)), 'ganti PIN membatalkan sesi lama');
 process.env.ADMIN_PIN = '482913';
 
-// Alert: format ringkas, dipecah di batas 4096 karakter Telegram tanpa memotong Emiten
-const row = { ticker: 'BBCA', close: 9875, chgPct: 2.3, high: 9900, low: 9700, volume: 12_300_000, value: 121.5e9, hits: [{ name: 'Lonjakan Volume' }, { name: 'Spring' }], topBuy: ['YP', 'CC', 'PD'] };
-const [one] = buildAlerts([row], 'Jumat, 11 Des 2026', false);
-assert.strictEqual(one.replace(/ /g, ' '), 'SahamPulse: Alert Jumat, 11 Des 2026\n\nBBCA Rp9.875 (+2,30%)\nH 9.900 · L 9.700 · Vol 123 rb lot · Nilai Rp121,5 M\nLolos: Lonjakan Volume, Spring\nTop net buy Broker (data contoh): YP, CC, PD');
-const many = buildAlerts(Array(80).fill(row), 'Senin', true);
-assert.ok(many.length > 1 && many.every((m) => m.length <= 4096 && m.startsWith('DATA CONTOH.')));
+// Notifikasi: format ringkas, dipecah di batas 4096 karakter Telegram tanpa memotong Emiten
+const row = { ticker: 'BBCA', close: 9875, chgPct: 2.3, high: 9900, low: 9700, volume: 12_300_000, value: 121.5e9, hits: [{ name: 'Akumulasi Pasif' }, { name: 'Beli Masif' }], topBuy: ['YP', 'CC', 'PD'] };
+const [one] = buildAlerts([row], 'Jumat, 11 Des 2026');
+assert.strictEqual(one.replace(/\u00a0/g, ' '), 'SahamPulse: Jumat, 11 Des 2026\n\nBBCA Rp9.875 (+2,30%)\nH 9.900 · L 9.700 · Vol 123 rb lot · Nilai Rp121,5 M\nLolos: Akumulasi Pasif, Beli Masif\nTop net buy Broker: YP, CC, PD');
+const many = buildAlerts(Array(80).fill(row), 'Senin');
+assert.ok(many.length > 1 && many.every((m) => m.length <= 4096 && m.startsWith('SahamPulse: Senin')));
 assert.strictEqual(many.join('').split('BBCA Rp').length - 1, 80, 'semua Emiten terkirim');
 
 (async () => {
-  const db = new Map(), sent = [];
+  const db = new Map(), sent = [], hits = [];
+  const hash = (k) => (db.has(k) ? db.get(k) : db.set(k, new Map()).get(k));
   const exec = ([cmd, k, ...a]) => {
     switch (cmd) {
       case 'GET': return db.get(k) ?? null;
       case 'SET': if (a.includes('NX') && db.has(k)) return null; db.set(k, a[0]); return 'OK';
       case 'INCR': db.set(k, String(Number(db.get(k) ?? 0) + 1)); return Number(db.get(k));
+      case 'EXISTS': return db.has(k) ? 1 : 0;
+      case 'HSET': for (let i = 0; i < a.length; i += 2) hash(k).set(a[i], a[i + 1]); return a.length / 2;
+      case 'HGET': return db.get(k)?.get(a[0]) ?? null;
+      case 'HGETALL': return [...(db.get(k) ?? [])].flat();
       case 'EXPIRE': return 1;
       case 'DEL': return [k, ...a].filter((x) => db.delete(x)).length;
     }
     throw new Error(`perintah tiruan belum ada: ${cmd}`);
   };
+  // Sectors tiruan: AA beli 5 lot XYZ dari BB @100 setiap hari; data asing hari terakhir belum dirilis
+  const LAST = '2026-12-18';
+  const range = (a, b) => { const out = []; for (let d = a; d <= b; d = new Date(Date.parse(d) + 86_400_000).toISOString().slice(0, 10)) out.push(d); return out; };
+  const fakeSectors = (u) => {
+    const p = u.pathname, q = u.searchParams;
+    hits.push(p);
+    if (p === '/v2/brokers/') return [{ code: 'AA' }, { code: 'BB' }];
+    if (p === '/v2/companies/') return [{ symbol: 'XYZ.JK', company_name: 'PT XYZ Tbk' }];
+    const ba = /^\/v2\/broker-activity\/(\w+)\/$/.exec(p);
+    if (ba) {
+      const sign = ba[1] === 'AA' ? 1 : -1, f = (d) => (d === LAST ? {} : { f_blot: 1, f_slot: 0 });
+      return { data: range(q.get('start'), q.get('end')).map((date) => ({ date, summary: [{ symbol: 'XYZ.JK', nlot: 5 * sign, nval: 50_000 * sign, blot: sign > 0 ? 5 : 0, slot: sign > 0 ? 0 : 5, bval: sign > 0 ? 50_000 : 0, sval: sign > 0 ? 0 : 50_000, ...f(date) }] })) };
+    }
+    if (p === '/v2/daily/XYZ/') return [{ date: '2026-12-17', open: 100, high: 101, low: 99, close: 100, volume: 1000 }, { date: LAST, open: null, high: null, low: null, close: 102, volume: 1000 }];
+    if (p !== '/v2/daily/NOPE/' && /^\/v2\/daily\/\w+\/$/.test(p)) return []; // universe tiruan tanpa harga; NOPE = kode tidak dikenal (404)
+    return null;
+  };
   let tgOk = true;
   global.fetch = async (url, opt) => {
     if (url.endsWith('/pipeline')) return { ok: true, json: async () => JSON.parse(opt.body).map((c) => ({ result: exec(c) })) };
+    const u = new URL(url);
+    if (u.host === 'api.sectors.app') {
+      const body = fakeSectors(u);
+      return { ok: body !== null, status: body === null ? 404 : 200, json: async () => body };
+    }
     sent.push(JSON.parse(opt.body));
     return { ok: true, json: async () => (tgOk ? { ok: true } : { ok: false, description: 'chat not found' }) };
   };
-  Object.assign(process.env, { KV_REST_API_URL: 'https://redis.test', KV_REST_API_TOKEN: 't', TELEGRAM_BOT_TOKEN: '1:abc', TELEGRAM_CHAT_ID: '-100123' });
+  Object.assign(process.env, { KV_REST_API_URL: 'https://redis.test', KV_REST_API_TOKEN: 't', TELEGRAM_BOT_TOKEN: '1:abc', TELEGRAM_CHAT_ID: '-100123', SECTORS_API_KEY: 'k' });
   const call = (fn, req) => new Promise((done) => {
     const res = { writeHead(status) { this.status = status; return this; }, end(b) { let body = b ?? null; try { body = JSON.parse(b); } catch {} done({ status: this.status, body }); } };
     fn({ headers: {}, ...req }, res);
@@ -227,30 +278,59 @@ assert.strictEqual(many.join('').split('BBCA Rp').length - 1, 80, 'semua Emiten 
   assert.strictEqual((await login('482913', '5.6.7.8')).status, 200, 'IP lain tidak ikut terkunci');
 
   // Endpoint data menolak request tanpa sesi PIN
+  const bearer = { authorization: `Bearer ${good.body.token}` };
   const chart = require('./api/chart.js');
-  const noTok = await call(chart, { url: '/api/chart?s=BBCA.JK&range=1y&interval=1d' });
-  assert.strictEqual(noTok.status, 401);
-  const badParam = await call(chart, { url: '/api/chart?s=BBCA.JK&range=99y&interval=1d', headers: { authorization: `Bearer ${good.body.token}` } });
+  assert.strictEqual((await call(chart, { url: '/api/chart?s=BBCA.JK&range=1y&interval=1d' })).status, 401);
+  const badParam = await call(chart, { url: '/api/chart?s=BBCA.JK&range=99y&interval=1d', headers: bearer });
   assert.strictEqual(badParam.status, 400, 'dengan token: lanjut ke validasi parameter');
 
-  // Batch Alert: data contoh dikirim ke grup; run kedua di hari yang sama tidak mengirim ulang (anti-spam)
+  // Batch malam run pertama: 56 hari kalender Broker, Scanner, Notifikasi XYZ (Akumulasi Pasif + Beli Masif)
   const { run: sync } = require('./scripts/sync.js');
-  const quiet = { log: () => {}, wait: async () => {} };
-  const first = await sync({ mock: true, sendMock: true, ...quiet });
-  assert.ok(first.alerts > 0 && first.messages === sent.length, 'ada Alert terkirim');
-  assert.ok(sent.every((m) => m.chat_id === '-100123' && m.text.startsWith('DATA CONTOH.')));
-  assert.match(sent[0].text, /Lolos: .*Lonjakan Volume/);
-  const again = await sync({ mock: true, sendMock: true, ...quiet });
-  assert.strictEqual(again.alerts, 0, 'Emiten + Scanner yang sama tidak dikirim dua kali sehari');
-  assert.strictEqual(sent.length, first.messages);
-  assert.strictEqual((await sync({ mock: true, ...quiet })).messages, 0, 'mode contoh tanpa --send hanya mencetak');
+  const quiet = { log: () => {}, wait: async () => {}, now: Date.parse(`${LAST}T14:00:00Z`) };
+  const first = await sync(quiet);
+  assert.deepStrictEqual(first.failed, []);
+  assert.strictEqual(hits.filter((p) => p.startsWith('/v2/broker-activity/')).length, 8, '2 Broker x 4 potongan 14 hari');
+  assert.ok(first.notified === 1 && first.messages === 1 && sent.length === 1);
+  assert.strictEqual(sent[0].chat_id, '-100123');
+  assert.match(sent[0].text, /^SahamPulse: .*\n\nXYZ Rp102 \(\+2,00%\)\nH 102 · L 102[\s\S]*Lolos: Akumulasi Pasif, Distribusi Pasif, Beli Masif, Jual Masif\nTop net buy Broker: AA$/);
+  const days = JSON.parse(db.get('broker:sym:XYZ'));
+  assert.strictEqual(days.length, 35, 'disimpan 35 hari bursa');
+  assert.deepStrictEqual([days.at(-1).f, days.at(-2).f], [null, 2], 'asing hari terakhir belum dirilis; AA dan BB masing-masing f_blot 1');
+  const scan = JSON.parse(db.get('scan:latest'));
+  assert.strictEqual(scan.date, LAST);
+  assert.deepStrictEqual(scan.rows.map((r) => [r.ticker, r.name, r.avgPrice, r.asingNet]), [['XYZ', 'PT XYZ Tbk', 100, null]]);
+
+  // Run kedua di hari yang sama: hanya hari terakhir diambil ulang, tanpa kirim ulang (anti-spam)
+  hits.length = 0;
+  const again = await sync(quiet);
+  assert.strictEqual(hits.filter((p) => p.startsWith('/v2/broker-activity/')).length, 2);
+  assert.ok(!hits.includes('/v2/brokers/') && !hits.includes('/v2/companies/'), 'daftar Broker dan nama dari simpanan');
+  assert.strictEqual(again.notified, 0);
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(JSON.parse(db.get('broker:sym:XYZ')).length, 35);
 
   // Telegram gagal: tanda terkirim dihapus supaya run berikutnya mencoba lagi
-  db.clear();
+  for (const k of [...db.keys()]) if (k.startsWith('alert:')) db.delete(k);
   tgOk = false;
-  await assert.rejects(sync({ mock: true, sendMock: true, ...quiet }), /chat not found/);
+  await assert.rejects(sync(quiet), /chat not found/);
   assert.ok(![...db.keys()].some((k) => k.startsWith('alert:')), 'tanda anti-spam dibatalkan');
   tgOk = true;
-  assert.ok((await sync({ mock: true, sendMock: true, ...quiet })).alerts > 0, 'run berikutnya mengirim');
+  assert.strictEqual((await sync(quiet)).notified, 1, 'run berikutnya mengirim');
+
+  // API dari Redis batch: Broker dan hasil Scanner tanpa kredit
+  const broker = require('./api/broker.js'), scanApi = require('./api/scan.js'), daily = require('./api/daily.js');
+  assert.strictEqual((await call(broker, { url: '/api/broker?s=XYZ' })).status, 401);
+  assert.strictEqual((await call(broker, { url: '/api/broker?s=xyz.jk', headers: bearer })).status, 400);
+  assert.strictEqual((await call(broker, { url: '/api/broker?s=XYZ', headers: bearer })).body.days.length, 35);
+  assert.deepStrictEqual((await call(broker, { url: '/api/broker?s=ZZZZ', headers: bearer })).body, { days: [] });
+  assert.strictEqual((await call(scanApi, { url: '/api/scan', headers: bearer })).body.rows[0].ticker, 'XYZ');
+  // /api/daily: Emiten di luar universe diambil 90 hari dari Sectors sekali, lalu dari simpanan 6 jam
+  hits.length = 0;
+  const d1 = await call(daily, { url: '/api/daily?s=XYZ', headers: bearer });
+  assert.deepStrictEqual([d1.status, d1.body.name, d1.body.bars.map((b) => b.c), d1.body.bars[1].h], [200, 'PT XYZ Tbk', [100, 102], 102]);
+  await call(daily, { url: '/api/daily?s=XYZ', headers: bearer });
+  assert.strictEqual(hits.length, 1, 'membuka ulang tidak memakan kredit');
+  const nf = await call(daily, { url: '/api/daily?s=NOPE', headers: bearer });
+  assert.deepStrictEqual([nf.status, nf.body.error], [404, 'NOPE tidak ditemukan di Sectors']);
   console.log('selftest OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -10,7 +10,6 @@ let state = {
   scannerTab: "all",
   scanSort: null, // { key, dir } urutan tabel Scanner dashboard; null = urutan universe
   mavaTab: "under20_bm",
-  simLive: true,
   watchlistTickers: [],
   wlGroups: ["Umum"],
   wlGroupOf: {}, // kode Emiten -> nama Grup Watchlist; tanpa entri = "Umum"
@@ -42,7 +41,8 @@ function loadState() {
 
 function saveState() {
   try {
-    const extraStocks = Object.fromEntries(Object.values(state.extraStocks).map((s) => [s.ticker, { ticker: s.ticker, name: s.name }]));
+    // hanya Emiten di Watchlist yang dimuat ulang tiap buka app: Emiten lain di luar universe memakan kredit Sectors
+    const extraStocks = Object.fromEntries(Object.values(state.extraStocks).filter((s) => state.watchlistTickers.includes(s.ticker)).map((s) => [s.ticker, { ticker: s.ticker, name: s.name }]));
     localStorage.setItem(STORE_KEY, JSON.stringify({
       watchlistTickers: state.watchlistTickers,
       wlGroups: state.wlGroups,
@@ -483,7 +483,7 @@ const DETAIL_PERIODS = [[1, "1D"], [5, "1W"], [20, "1M"], ["custom", "Rentang"]]
 const isoDay = (t) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(t); // YYYY-MM-DD
 state.detailRange = null; // { from, to } YYYY-MM-DD untuk periode Rentang
 state.rekapSort = { key: "gross", dir: -1 };
-const DOMINANT_DAYS = 60;
+const DOMINANT_DAYS = 30; // GLOSSARY Broker Dominan; riwayat Broker tersimpan sekitar 35 hari bursa
 const fmtDay = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const drawerEl = document.getElementById("detailDrawer");
 const detailBody = document.getElementById("detailBody");
@@ -700,9 +700,9 @@ function renderDetail() {
 
     <section class="card detail-section">
       <h3>Scanner yang diloloskan</h3>
-      ${hits.length ? hits.map((h) => `<div class="detail-hit">${hitLabel(h)}<div class="stack-cell">${probHtml(SCANNERS.find((x) => x.id === h.id), h)}</div></div>`).join("")
+      ${hits.length ? hits.map((h) => `<div class="detail-hit">${hitLabel(h)}</div>`).join("")
         : `<p class="muted-note" style="margin-top:8px;">Tidak lolos Scanner mana pun pada hari bursa terakhir.</p>`}
-      <p class="muted-note" style="margin-top:8px;">${DISCLAIMER}</p>
+      <p class="muted-note" style="margin-top:8px;">Hasil Scanner bukan rekomendasi beli atau jual.</p>
     </section>
 
     ${brokerSectionHtml(s)}
@@ -712,9 +712,13 @@ function renderDetail() {
   if (keep) detailBody.querySelector(`[data-focus="${keep}"]`)?.focus();
 }
 
-function openDetail(ticker) {
-  if (!findStock(ticker)) return;
+// Emiten yang belum termuat (mis. hasil Scanner di luar universe) diambil dulu: 1 kredit Sectors bila belum ada di cache server.
+async function openDetail(ticker) {
   if (!state.detailTicker) detailOpener = document.activeElement;
+  if (!findStock(ticker)) {
+    showToast(`Mengambil ${ticker} dari Sectors...`);
+    if (!(await loadTicker(ticker))) return;
+  }
   state.detailTicker = ticker;
   loadBroker(findStock(ticker));
   renderDetail();
@@ -774,7 +778,9 @@ drawerEl.addEventListener("change", (e) => {
   renderDetail();
 });
 
-function toggleWatchlist(ticker, group = "Umum") {
+async function toggleWatchlist(ticker, group = "Umum") {
+  // baris hasil Scanner di luar universe belum punya harga: ambil dulu supaya bisa tampil di Watchlist
+  if (!state.watchlistTickers.includes(ticker) && !(await loadTicker(ticker))) return;
   const idx = state.watchlistTickers.indexOf(ticker);
   if (idx >= 0) {
     state.watchlistTickers.splice(idx, 1);
@@ -801,32 +807,33 @@ document.getElementById("wlSortSelect").addEventListener("change", (e) => {
 });
 
 // === SCANNER ===
-const DISCLAIMER = "Probabilitas adalah statistik historis, bukan rekomendasi beli atau jual.";
 const visibleScanners = () => SCANNERS.filter((sc) => !state.hiddenScanners.includes(sc.id));
 // id "all" = lolos minimal satu Scanner yang tampil. Emiten yang tidak lolos tidak pernah ditampilkan.
 const visibleHits = (s) => s.hits.filter((h) => !state.hiddenScanners.includes(h.id));
-const stocksFor = (id) => getAllStocks().filter((s) => (id === "all" ? visibleHits(s).length : s.hits.some((h) => h.id === id)));
 
-function probHtml(sc, hit) {
-  if (sc.sample) return `<span class="muted-note">Butuh data asli</span>`;
-  const p = hit?.prob;
-  if (!p) return `<span class="muted-note">Menghitung...</span>`;
-  if (!p.n) return `<span class="muted-note">${p.reason}</span>`;
-  return `<span class="tnum"><span style="color:var(--green)">Naik ${fmtNum(p.up * 100)}%</span> · <span style="color:var(--red)">Turun ${fmtNum(p.down * 100)}%</span></span>
-    <span class="muted-note">${p.n} kejadian, ${p.basis}</span>`;
-}
+// Hasil batch malam untuk Emiten yang belum termuat di browser (seluruh BEI, Parameter Scanner bawaan).
+// Tanpa harga penutupan: harga = Harga Rata-rata Transaksi, perubahan tidak diketahui sampai drawer dibuka.
+const batchRows = () => (state.scan?.rows || []).filter((r) => !findStock(r.ticker))
+  .map((r) => ({ ...r, price: r.avgPrice, chgPct: null, spark: null, rvol: null, avgOnly: true }));
+const stocksFor = (id) => [...getAllStocks(), ...batchRows()].filter((s) => (id === "all" ? visibleHits(s).length : s.hits.some((h) => h.id === id)));
+const PARAM_NOTE = "Emiten di luar 45 Emiten pantauan dipindai batch malam dengan parameter bawaan.";
 
 function hitLabel(h) {
   const broker = h.broker ? ` (${h.broker}, avg ${h.avgHari} hari ${h.avgPrice == null ? "-" : fmtNum(h.avgPrice)})` : "";
-  return `<span class="badge ${h.sample ? "badge-amber" : "badge-blue"}" title="${h.sample ? "Data contoh" : ""}">${h.name}${broker}</span>`;
+  return `<span class="badge badge-blue">${h.name}${broker}</span>`;
 }
+
+// Harga dan perubahan; baris batch tanpa harga penutupan diberi keterangan.
+const priceHtml = (r) => `${fmtNum(r.price)}${r.avgOnly ? `<span class="muted-note" style="display:block;font-weight:400;">rata-rata</span>` : ""}`;
+const chgHtml = (r) => (r.chgPct == null ? `<span class="muted-note">-</span>` : `<span class="badge ${r.chgPct >= 0 ? "badge-green" : "badge-red"} tnum">${fmtPct(r.chgPct)}</span>`);
 
 function volumeHtml(s) {
+  const asing = s.asingNet == null ? "-" : `${s.asingNet >= 0 ? "+" : "−"}${fmtCompact(Math.abs(s.asingNet) / 100)} lot`;
   return `<span class="tnum" style="font-weight:700;">${fmtCompact(s.volume)} lbr • ${rp(s.value)}</span>
-    <span class="muted-note">RVOL ${rvolText(s)} • Asing ${s.asingNet >= 0 ? "+" : ""}${fmtCompact(s.asingNet)} (contoh)</span>${rvolBar(s)}`;
+    <span class="muted-note">RVOL ${rvolText(s)} • Net Asing ${asing}</span>${rvolBar(s)}`;
 }
 
-const rvolText = (s) => (s.rvol == null ? "-" : `${fmtNum(s.rvol, 1)}${s.partial ? " sementara" : ""}`);
+const rvolText = (s) => (s.rvol == null ? "-" : fmtNum(s.rvol, 1));
 // Batang penuh = RVOL 3,5 (ambang bawaan Lonjakan Volume) atau lebih.
 const rvolBar = (s) => (s.rvol == null ? "" : `<span class="rvol-bar" aria-hidden="true"><span style="width:${Math.min(100, (s.rvol / 3.5) * 100)}%"></span></span>`);
 const flashClass = (s) => (s.flash > 0 ? "flash-up" : s.flash < 0 ? "flash-down" : "");
@@ -840,10 +847,9 @@ function renderBreadth() {
     ["Stagnan", all.filter((s) => s.chgPct === 0).length, "var(--text-3)"],
     ["Turun", all.filter((s) => s.chgPct < 0).length, "var(--red)"],
   ];
-  const running = all.some((s) => s.partial) ? " Sesi masih berjalan: RVOL dan hasil Scanner bisa berubah sampai bursa tutup." : "";
   el.innerHTML = `<div class="breadth-nums">${parts.map(([k, n, c]) => `<div><div class="n tnum" style="color:${c}">${n}</div><div class="k">${k}</div></div>`).join("")}</div>
     <div class="breadth-bar" aria-hidden="true">${parts.map(([, n, c]) => `<span style="flex:${n};background:${c}"></span>`).join("")}</div>
-    <p class="muted-note">Dari ${all.length} Emiten yang dipantau, bukan seluruh BEI.${running}</p>`;
+    <p class="muted-note">Dari ${all.length} Emiten yang dipantau, bukan seluruh BEI.</p>`;
 }
 
 function renderDashScanner() {
@@ -863,7 +869,8 @@ function renderDashScanner() {
   const sc = SCANNERS.find((x) => x.id === state.scannerTab); // undefined di tab Semua
   const rows = scanners.length ? stocksFor(state.scannerTab) : [];
   const { key, dir } = state.scanSort || {};
-  if (key) rows.sort((a, b) => (a[key] - b[key]) * dir);
+  const val = (r) => r[key] ?? -Infinity; // baris batch tanpa perubahan harga ke paling bawah
+  if (key) rows.sort((a, b) => ((val(a) > val(b)) - (val(a) < val(b))) * dir);
   document.querySelectorAll("[data-sort-th]").forEach((th) => {
     const on = th.dataset.sortTh === key;
     th.setAttribute("aria-sort", on ? (dir > 0 ? "ascending" : "descending") : "none");
@@ -873,19 +880,17 @@ function renderDashScanner() {
   if (rows.length === 0) {
     const msg = dataStatusHtml() || (!scanners.length ? "Semua Scanner disembunyikan. Tampilkan lagi di halaman Scanner."
       : `Tidak ada Emiten yang lolos ${sc ? sc.name : "Scanner mana pun"} hari ini.`);
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-note">${msg}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-note">${msg}</td></tr>`;
     return;
   }
   tbody.innerHTML = rows.map((r) => {
     const inWl = state.watchlistTickers.includes(r.ticker);
-    const pos = r.chgPct >= 0;
     return `<tr>
       <td>${stockCell(r)}</td>
-      <td class="tnum ${flashClass(r)}" style="text-align:right;font-weight:700;">${fmtNum(r.price)}</td>
-      <td style="text-align:right;"><div class="chg-cell"><span class="badge ${pos ? "badge-green" : "badge-red"} tnum">${fmtPct(r.chgPct)}</span>${sparkSvg(r.spark, r.spark.at(-1) >= r.spark[0])}</div></td>
+      <td class="tnum ${flashClass(r)}" style="text-align:right;font-weight:700;">${priceHtml(r)}</td>
+      <td style="text-align:right;"><div class="chg-cell">${chgHtml(r)}${r.spark ? sparkSvg(r.spark, r.spark.at(-1) >= r.spark[0]) : ""}</div></td>
       <td><div class="stack-cell">${volumeHtml(r)}</div></td>
       <td><div class="hit-list">${visibleHits(r).map(hitLabel).join("")}</div></td>
-      <td><div class="stack-cell">${sc ? probHtml(sc, r.hits.find((h) => h.id === sc.id)) : `<span class="muted-note">Pilih satu Scanner</span>`}</div></td>
       <td style="text-align:center;"><button class="star-btn ${inWl ? "active" : ""}" data-star="${r.ticker}" aria-label="${inWl ? "Hapus" : "Tambah"} ${r.ticker} ${inWl ? "dari" : "ke"} Watchlist">${inWl ? "★" : "☆"}</button></td>
     </tr>`;
   }).join("");
@@ -929,7 +934,6 @@ function renderStudioGrid() {
       ? `<div class="empty-note">${dataStatusHtml() || "Tidak ada Emiten yang lolos hari ini."}</div>`
       : rows.slice(0, 6).map((r) => {
           const hit = r.hits.find((h) => h.id === sc.id);
-          const pos = r.chgPct >= 0;
           const inWl = state.watchlistTickers.includes(r.ticker);
           const metric = hit.broker
             ? `<span class="tnum" style="font-weight:700;">${hit.broker} • avg ${hit.avgPrice == null ? "-" : fmtNum(hit.avgPrice)}</span><span class="muted-note">avg ${hit.avgHari} hari</span><span class="muted-note tnum">net hari ini ${signed(hit.brokerLots / 100, fmtCompact)} lot</span>`
@@ -937,10 +941,9 @@ function renderStudioGrid() {
           return `<div class="studio-row">
             ${stockCell(r)}
             <div class="stack-cell">${metric}</div>
-            <div class="tnum" style="text-align:right;font-weight:700;font-size:13px;">${fmtNum(r.price)}</div>
-            <div style="text-align:right;"><span class="badge ${pos ? "badge-green" : "badge-red"} tnum">${fmtPct(r.chgPct)}</span></div>
+            <div class="tnum" style="text-align:right;font-weight:700;font-size:13px;">${priceHtml(r)}</div>
+            <div style="text-align:right;">${chgHtml(r)}</div>
             <div style="text-align:center;"><button class="star-btn ${inWl ? "active" : ""}" data-star="${r.ticker}" aria-label="${inWl ? "Hapus" : "Tambah"} ${r.ticker} ${inWl ? "dari" : "ke"} Watchlist">${inWl ? "★" : "☆"}</button></div>
-            <div class="stack-cell" style="grid-column:1 / -1;">${probHtml(sc, hit)}</div>
           </div>`;
         }).join("");
     return `<div class="card">
@@ -950,14 +953,13 @@ function renderStudioGrid() {
           <p style="font-size:11px;color:var(--text-3);margin-top:2px;">${sc.rule(paramsOf(sc))}${Object.keys(state.scannerParams[sc.id] || {}).length ? " (diubah)" : ""}</p>
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
-          ${sc.sample ? `<span class="badge badge-amber">Data contoh</span>` : ""}
           <span class="badge badge-blue tnum">${rows.length} Emiten</span>
           <button class="btn btn-secondary" style="height:26px;padding:0 10px;font-size:11px;" data-params="${sc.id}" aria-label="Atur parameter ${sc.name}">Atur</button>
         </div>
       </div>
       <div class="studio-subhead"><span>EMITEN</span><span style="text-align:center">${SCANNER_METRIC(sc)}</span><span style="text-align:right">HARGA</span><span style="text-align:right">PERUBAHAN</span><span></span></div>
       <div>${rowsHtml}</div>
-      <p class="muted-note" style="margin-top:10px;">${DISCLAIMER}</p>
+      <p class="muted-note" style="margin-top:10px;">${PARAM_NOTE}</p>
     </div>`;
   }).join("");
   grid.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", () => toggleWatchlist(b.dataset.star)));
@@ -1055,17 +1057,16 @@ document.getElementById("mavaBmParams").addEventListener("click", () => openPara
 const searchInput = document.getElementById("globalSearch");
 const searchDrop = document.getElementById("searchDropdown");
 
-// Ambil Emiten dari Yahoo bila belum termuat. true bila berhasil.
+// Ambil Emiten dari Sectors bila belum termuat. true bila berhasil.
 async function loadTicker(ticker) {
   if (findStock(ticker)) return true;
   try {
     const meta = { ticker, name: ticker };
-    buildStock(meta, await fetchChart(`${ticker}.JK`, "2y", "1d"));
+    await loadOne(meta);
     state.extraStocks[ticker] = meta;
-    computeProbabilities(getAllStocks());
     return true;
-  } catch {
-    showToast(`${ticker} tidak ditemukan di Yahoo`);
+  } catch (e) {
+    showToast(e.message || `${ticker} gagal dimuat`);
     return false;
   }
 }
@@ -1101,7 +1102,7 @@ function renderSearch(q, local, remote) {
   const extra = Array.isArray(remote) ? remote.filter((x) => !known.has(x.ticker)).slice(0, 6) : [];
   extra.forEach((x) => known.add(x.ticker));
   // Yahoo Search lemah untuk potongan kode; kode 4 huruf persis tetap bisa dicoba langsung.
-  if (/^[A-Z]{4}$/.test(q) && !known.has(q)) extra.push({ ticker: q, name: "Coba ambil dari Yahoo" });
+  if (/^[A-Z]{4}$/.test(q) && !known.has(q)) extra.push({ ticker: q, name: "Coba ambil dari Sectors" });
   const row = (ticker, name, right) => `<button type="button" class="search-hit" data-hit="${ticker}">
       <div style="display:flex;align-items:center;gap:10px;">
         <div class="avatar-circle" style="width:26px;height:26px;font-size:9.5px;" aria-hidden="true">${ticker.slice(0, 2)}</div>
@@ -1127,11 +1128,7 @@ function renderSearch(q, local, remote) {
     searchDrop.classList.remove("open");
     searchInput.value = "";
     searchInput.focus(); // tombol hasil tersembunyi; fokus kembali ke kotak cari saat drawer ditutup
-    if (!findStock(t)) {
-      showToast(`Mengambil ${t} dari Yahoo...`);
-      if (!(await loadTicker(t))) return;
-    }
-    openDetail(t); // tambah ke Watchlist lewat tombol di drawer
+    openDetail(t); // mengambil dari Sectors bila belum termuat; tambah ke Watchlist lewat tombol di drawer
   }));
   searchDrop.classList.add("open");
 }
@@ -1248,7 +1245,10 @@ async function refreshAll() {
   renderWatchlist();
   renderDashScanner();
   const metas = [...IDX_UNIVERSE, ...Object.values(state.extraStocks)];
-  const failed = await loadStocks(metas);
+  const [failed] = await Promise.all([
+    loadStocks(metas),
+    fetchScan().then((x) => { state.scan = x; }, () => showToast("Hasil Scanner seluruh BEI gagal dimuat")),
+  ]);
   state.loading = false;
   state.loadError = failed.length === metas.length ? "server data tidak bisa dihubungi" : null;
   if (failed.length && getAllStocks().length) showToast(`Data gagal dimuat untuk ${failed.join(", ")}`);
@@ -1260,7 +1260,7 @@ async function refreshAll() {
   ]);
   renderIHSGChart(null);
   const asOf = Math.max(0, ...getAllStocks().map((s) => s.asOf || 0));
-  if (asOf) document.getElementById("dataAsOf").textContent = `Data per ${fmtTime.format(asOf)} WIB`;
+  if (asOf) document.getElementById("dataAsOf").textContent = `Data akhir hari ${fmtDay.format(asOf)}`;
   renderWatchlist();
   renderDashScanner();
   if (state.view === "scanner") renderStudioGrid();
@@ -1271,21 +1271,9 @@ async function refreshAll() {
   refreshing = false;
 }
 
-document.getElementById("simToggleBtn").addEventListener("click", () => {
-  state.simLive = !state.simLive;
-  const btn = document.getElementById("simToggleBtn");
-  btn.classList.toggle("on", state.simLive);
-  btn.setAttribute("aria-pressed", state.simLive);
-  showToast(state.simLive ? "Refresh otomatis tiap 60 detik aktif" : "Refresh otomatis dijeda");
-});
-
-let lastRefresh = Date.now();
+// Data Emiten adalah data akhir hari (ADR 0006): tidak ada refresh otomatis, jam saja yang berjalan.
 function tickMarket() {
   document.getElementById("sidebarClock").textContent = `${fmtTime.format(new Date())} WIB`;
-  if (state.simLive && lockEl.hidden && Date.now() - lastRefresh >= 60_000) {
-    lastRefresh = Date.now();
-    refreshAll();
-  }
 }
 
 let toastTimer = null;
@@ -1300,7 +1288,7 @@ function showToast(msg) {
 // === INIT ===
 loadState();
 const initialView = new URLSearchParams(window.location.search).get("view") || window.location.hash.slice(1);
-if (["dashboard", "watchlist", "scanner", "mava"].includes(initialView)) switchView(initialView);
+if (["dashboard", "watchlist", "scanner"].includes(initialView)) switchView(initialView); // Scanner Mava disembunyikan (ADR 0006)
 renderIHSGChart(null);
 if (tokenValid()) {
   lockEl.hidden = true;

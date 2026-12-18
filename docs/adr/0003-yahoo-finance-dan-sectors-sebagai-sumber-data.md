@@ -1,5 +1,7 @@
 # Yahoo Finance dan Sectors sebagai sumber data
 
+Sumber data Emiten dan Broker digantikan oleh ADR 0006 (Sectors). Yahoo tetap untuk grafik IHSG.
+
 Menggantikan bagian sumber data di ADR 0002. Pemilik memutuskan memakai Yahoo Finance dan Sectors (sectors.app) sebagai API data pasar, bukan data berlisensi IDX. Grafik IHSG tetap digambar sendiri dari data Yahoo, bukan widget TradingView.
 
 ## Consequences

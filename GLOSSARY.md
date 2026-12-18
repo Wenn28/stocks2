@@ -61,7 +61,7 @@ Persentase kejadian historis, setelah Emiten lolos sebuah Scanner, yang harganya
 _Avoid_: Sinyal jual, sell
 
 **Notifikasi**:
-Pesan Telegram ke Grup Telegram yang mengabarkan Alert hari itu untuk Emiten universe: harga, High/Low, volume, nilai transaksi, Scanner yang dilolosi, dan Broker net buy terbesar. Dikirim setiap hari bursa setelah bursa tutup, hanya untuk Scanner yang memakai data asli; satu Emiten dan Scanner yang sama dikirim sekali per hari.
+Pesan Telegram ke Grup Telegram yang mengabarkan Emiten BEI mana pun yang pada hari itu lolos Akumulasi Pasif dan Beli Masif sekaligus: harga, High/Low, volume, nilai transaksi, dan Broker net buy terbesar. Dikirim setiap hari bursa pada malam hari setelah data Broker tersedia; satu Emiten dikirim sekali per hari.
 _Avoid_: Alert, push, pemberitahuan
 
 **Grup Telegram**:
@@ -85,11 +85,11 @@ Scanner untuk Emiten yang mendapat net sell dari satu Broker, atau dari satu Kel
 _Avoid_: Buang barang, distribusi bandar
 
 **Akumulasi Pasif**:
-Scanner untuk Emiten yang mendapat net buy dari satu Broker, atau dari satu Kelompok Broker milik pengguna, di sedikitnya 7 dari 10 hari bursa terakhir, dengan RVOL rata-rata di bawah 1,5 dan pergerakan harga kurang dari 5% dalam periode itu.
+Scanner untuk Emiten yang mendapat net buy dari satu Broker, atau dari satu Kelompok Broker milik pengguna, di sedikitnya 7 dari 10 hari bursa terakhir, dengan RVOL rata-rata di bawah 1,5 dan pergerakan Harga Rata-rata Transaksi kurang dari 5% dalam periode itu.
 _Avoid_: Akumulasi diam-diam, stealth buying
 
 **Distribusi Pasif**:
-Scanner untuk Emiten yang mendapat net sell dari satu Broker, atau dari satu Kelompok Broker milik pengguna, di sedikitnya 7 dari 10 hari bursa terakhir, dengan RVOL rata-rata di bawah 1,5 dan pergerakan harga kurang dari 5% dalam periode itu.
+Scanner untuk Emiten yang mendapat net sell dari satu Broker, atau dari satu Kelompok Broker milik pengguna, di sedikitnya 7 dari 10 hari bursa terakhir, dengan RVOL rata-rata di bawah 1,5 dan pergerakan Harga Rata-rata Transaksi kurang dari 5% dalam periode itu.
 _Avoid_: Distribusi diam-diam, buang barang
 
 **Beli Masif**:
@@ -143,8 +143,16 @@ Rekap beli dan jual per Broker untuk satu Emiten dalam satu periode: 1 hari (1D)
 _Avoid_: Brosum, data bandar
 
 **Broker Dominan**:
-Broker yang paling sering menjadi net buyer terbesar sebuah Emiten selama 60 hari bursa terakhir, dengan porsi lembarnya (beli + jual) dari semua Broker tercatat.
+Broker yang paling sering menjadi net buyer terbesar sebuah Emiten selama 30 hari bursa terakhir, dengan porsi lembarnya (beli + jual) dari semua Broker tercatat.
 _Avoid_: Broker terafiliasi, bandar utama
+
+**Harga Rata-rata Transaksi**:
+Nilai transaksi semua Broker di sebuah Emiten dalam satu hari bursa dibagi lembarnya. Dekat dengan harga penutupan, tapi tidak sama.
+_Avoid_: VWAP, close, harga penutupan
+
+**Net Asing**:
+Lot beli investor asing dikurangi lot jual investor asing di sebuah Emiten dalam satu hari bursa. Positif berarti net buy asing.
+_Avoid_: Foreign flow, net foreign (dalam Rupiah)
 
 ### Volume
 

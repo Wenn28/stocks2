@@ -1,9 +1,8 @@
 // === DATA PASAR ===
-// Harga dan volume: Yahoo Finance lewat /api/chart (ADR 0003).
-// Drawer Detail Emiten memakai data Broker asli dari Sectors (brokerFlow). Scanner, kolom Asing, dan Alert
-// masih memakai DATA CONTOH buatan generator di bawah, karena butuh data semua Emiten tiap refresh (ADR 0003).
-// shortcut: universe 45 Emiten likuid pilihan tangan (bukan daftar indeks resmi), satu request per Emiten tiap refresh; seluruh BEI butuh daftar dari Sectors dan cache di server
-// Nama Emiten diambil dari Yahoo saat data termuat (buildStock).
+// Harga Emiten dan data Broker: Sectors, data akhir hari yang disimpan batch malam di Redis (ADR 0006).
+// Grafik IHSG: Yahoo lewat /api/chart, karena Sectors tidak punya data intraday.
+// shortcut: universe 45 Emiten likuid pilihan tangan (bukan daftar indeks resmi); harga Emiten lain diambil saat dibuka
+// Nama Emiten diambil dari daftar perusahaan Sectors saat data termuat (buildStock).
 const IDX_UNIVERSE = [
   "BBCA", "BBRI", "BMRI", "TLKM", "ASII", "BREN", "GOTO", "ANTM", "AMMN", "ADRO", "PGAS", "PTRO", "CUAN", "UNVR", "ICBP", "KLBF", "MDKA", "BBNI",
   "AMRT", "ADMR", "AKRA", "ARTO", "BBTN", "BRIS", "BRMS", "BRPT", "BUMI", "CPIN", "CTRA", "EXCL", "INCO", "INDF",
@@ -17,9 +16,7 @@ const IHSG_TF = {
   "1D": { range: "1d", interval: "5m", fmt: { hour: "2-digit", minute: "2-digit" } },
   "1W": { range: "5d", interval: "30m", fmt: { weekday: "short", hour: "2-digit" } },
   "1M": { range: "1mo", interval: "1d", fmt: { day: "2-digit", month: "short" } },
-  "3M": { range: "3mo", interval: "1d", fmt: { day: "2-digit", month: "short" } },
   "1Y": { range: "1y", interval: "1wk", fmt: { month: "short", year: "2-digit" } },
-  "YTD": { range: "ytd", interval: "1d", fmt: { day: "2-digit", month: "short" } },
 };
 const IHSG_DATASETS = {}; // diisi loadIhsg(tf)
 
@@ -34,6 +31,15 @@ async function apiFetch(url) {
     throw new Error("Masukkan PIN");
   }
   return r;
+}
+
+// Bar harian Emiten dari Sectors (lewat Redis) -> { meta, bars } berbentuk sama dengan parseChart.
+async function fetchDaily(ticker) {
+  const r = await apiFetch(`/api/daily?s=${encodeURIComponent(ticker)}`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `${ticker}: HTTP ${r.status}`);
+  if (!j.bars?.length) throw new Error(`${ticker}: data kosong`);
+  return { meta: { shortName: j.name, regularMarketTime: j.bars.at(-1).t / 1000 }, bars: j.bars };
 }
 
 async function fetchChart(symbol, range, interval) {
@@ -69,40 +75,8 @@ function rvolAt(bars, i) {
   return base > 0 ? bars[i].v / base : null;
 }
 
-// === DATA CONTOH ASING & BROKER ===
-const SAMPLE_BROKERS = ["YP", "CC", "PD", "BK", "AK", "ZP", "MG", "KZ"];
-
-function seededRandom(seed) {
-  let x = 0;
-  for (const ch of seed) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
-  return () => {
-    x = (x + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(x ^ (x >>> 15), 1 | x);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-// Per hari: net lembar dan nilai bersih (positif = net buy), plus lembar dan nilai beli + jual (gross).
-// Deterministik per kode Emiten. Bukan data asli.
-function sampleFlow(ticker, bars) {
-  const rnd = seededRandom(ticker);
-  const drift = () => (rnd() - 0.5) * 0.08; // kecenderungan tiap pihak, supaya ada rangkaian beli/jual beruntun
-  const asingBias = drift();
-  const brokerBias = Object.fromEntries(SAMPLE_BROKERS.map((b) => [b, drift()]));
-  const asing = bars.map((b) => Math.round(b.v * (asingBias + (rnd() - 0.5) * 0.3)));
-  const broker = {};
-  for (const code of SAMPLE_BROKERS) {
-    broker[code] = bars.map((b) => {
-      const lots = Math.round(b.v * (brokerBias[code] + (rnd() - 0.5) * 0.25));
-      const gross = Math.abs(lots) + Math.round(b.v * rnd() * 0.06);
-      return { lots, value: lots * b.c * (0.99 + rnd() * 0.02), gross, grossValue: gross * b.c * (0.99 + rnd() * 0.02) };
-    });
-  }
-  return { asing, broker };
-}
-
-// === DATA BROKER ASLI (Sectors lewat /api/broker) ===
+// === DATA BROKER (Sectors, disimpan batch malam; lewat /api/broker) ===
+// Hari Broker: { date, f, b: { KODE: [netLot, netNilai, lotBeli+Jual, nilaiBeli+Jual] } }, f = Net Asing (lot) atau null.
 async function fetchBroker(ticker) {
   const r = await apiFetch(`/api/broker?s=${encodeURIComponent(ticker)}`);
   const j = await r.json().catch(() => ({}));
@@ -110,7 +84,27 @@ async function fetchBroker(ticker) {
   return j.days;
 }
 
-// Hari Sectors -> { flow, from, to } sejajar dengan bars, bentuk flow sama dengan sampleFlow (lembar, bukan lot).
+// Satu Broker satu hari -> lembar dan nilai: net (positif = net buy) dan gross (beli + jual).
+const ZERO_FLOW = { lots: 0, value: 0, gross: 0, grossValue: 0 }; // Broker tanpa transaksi hari itu
+const flowOf = (x) => (x ? { lots: x[0] * 100, value: x[1], gross: x[2] * 100, grossValue: x[3] } : ZERO_FLOW);
+const codesOf = (days) => [...new Set(days.flatMap((d) => Object.keys(d.b)))].sort();
+
+// Data Scanner dari hari Broker saja (tanpa harga): { bars, flow } sejajar dengan days.
+// bar.v = Volume Harian (lembar beli semua Broker); bar.c = Harga Rata-rata Transaksi, hari tanpa transaksi
+// memakai harga hari sebelumnya. Dipakai batch untuk seluruh BEI dan browser untuk Emiten yang termuat.
+function brokerCtx(days) {
+  let last = null;
+  const bars = days.map((d) => {
+    const xs = Object.values(d.b);
+    const lots = sum(xs.map((x) => (x[2] + x[0]) / 2)), value = sum(xs.map((x) => (x[3] + x[1]) / 2)); // beli = (gross + net) / 2
+    if (lots > 0) last = value / (lots * 100);
+    return { t: Date.parse(`${d.date}T02:00:00Z`), v: lots * 100, value, c: last }; // 09.00 WIB
+  });
+  const broker = Object.fromEntries(codesOf(days).map((c) => [c, days.map((d) => flowOf(d.b[c]))]));
+  return { bars, flow: { broker, asing: days.map((d) => (d.f == null ? null : d.f * 100)) } };
+}
+
+// Hari Broker -> { flow, from, to } sejajar dengan bars harga (drawer Detail Emiten), lembar bukan lot.
 // from..to = indeks bar pertama dan terakhir yang punya data Broker; null bila tidak ada hari yang cocok.
 const wibDay = (t) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(t);
 function brokerFlow(bars, days) {
@@ -118,12 +112,7 @@ function brokerFlow(bars, days) {
   const day = bars.map((b) => byDay.get(wibDay(b.t)));
   const from = day.findIndex(Boolean), to = day.findLastIndex(Boolean);
   if (from < 0) return null;
-  const zero = { lots: 0, value: 0, gross: 0, grossValue: 0 }; // Broker tanpa transaksi hari itu
-  const codes = [...new Set(days.flatMap((d) => Object.keys(d.b)))].sort();
-  const broker = Object.fromEntries(codes.map((c) => [c, day.map((d) => {
-    const x = d?.b[c];
-    return x ? { lots: x[0] * 100, value: x[1], gross: x[2] * 100, grossValue: x[3] } : zero;
-  })]));
+  const broker = Object.fromEntries(codesOf(days).map((c) => [c, day.map((d) => flowOf(d?.b[c]))]));
   // asing null = Sectors belum merilis data asing hari itu
   return { flow: { broker, asing: day.map((d) => (d?.f == null ? (d ? null : 0) : d.f * 100)) }, from, to };
 }
@@ -177,11 +166,13 @@ const fmtP = (n) => n.toLocaleString("id-ID", { maximumFractionDigits: 2 });
 // === SCANNER ===
 // params: nilai bawaan yang bisa diubah tiap pengguna (GLOSSARY). Batas max menjaga lookback <= BACKTEST_START.
 // test(ctx, i, p) -> false, true, atau { broker } untuk Scanner berbasis Broker.
-// sample: true bila memakai data contoh (probabilitas tidak dihitung).
+// Riwayat Broker tersimpan sekitar 35 hari bursa (ADR 0006): batas max Scanner aktif menjaga lookback di bawahnya.
 const pHari = (def, max, label = "Jumlah hari bursa") => ({ key: "hari", label, def, min: 1, max, step: 1 });
-const pAvg = { key: "avgHari", label: "Hari Harga Rata-rata Broker", def: 20, min: 1, max: 60, step: 1 };
+const pAvg = { key: "avgHari", label: "Hari Harga Rata-rata Broker", def: 20, min: 1, max: 30, step: 1 };
 
-const SCANNERS = [
+// Semua Scanner yang pernah dibuat. Hanya ACTIVE yang berjalan; sisanya disembunyikan (ADR 0006), kodenya disimpan.
+const ACTIVE = ["akm_pasif", "dis_pasif", "beli_masif", "jual_masif"];
+const ALL_SCANNERS = [
   {
     id: "lonjakan", name: "Lonjakan Volume",
     params: [
@@ -228,38 +219,38 @@ const SCANNERS = [
     },
   },
   {
-    id: "akm_asing", name: "Akumulasi Asing", sample: true,
+    id: "akm_asing", name: "Akumulasi Asing",
     params: [pHari(3, 10, "Hari net buy berturut-turut")],
     rule: (p) => `Net buy asing ${p.hari} hari bursa berturut-turut`,
     test: ({ flow }, i, p) => i >= p.hari - 1 && allSigns(flow.asing.slice(i - p.hari + 1, i + 1), 1),
   },
   {
-    id: "dis_asing", name: "Distribusi Asing", sample: true,
+    id: "dis_asing", name: "Distribusi Asing",
     params: [pHari(3, 10, "Hari net sell berturut-turut")],
     rule: (p) => `Net sell asing ${p.hari} hari bursa berturut-turut`,
     test: ({ flow }, i, p) => i >= p.hari - 1 && allSigns(flow.asing.slice(i - p.hari + 1, i + 1), -1),
   },
   {
-    id: "akm_broker", name: "Akumulasi Broker", sample: true,
+    id: "akm_broker", name: "Akumulasi Broker",
     params: [pHari(3, 10, "Hari net buy berturut-turut"), pAvg],
     rule: (p) => `Satu Broker net buy ${p.hari} hari bursa berturut-turut`,
     test: (ctx, i, p) => brokerWhere(ctx, i, (d) => i >= p.hari - 1 && allSigns(d.slice(i - p.hari + 1, i + 1).map((x) => x.lots), 1)),
   },
   {
-    id: "dis_broker", name: "Distribusi Broker", sample: true,
+    id: "dis_broker", name: "Distribusi Broker",
     params: [pHari(3, 10, "Hari net sell berturut-turut"), pAvg],
     rule: (p) => `Satu Broker net sell ${p.hari} hari bursa berturut-turut`,
     test: (ctx, i, p) => brokerWhere(ctx, i, (d) => i >= p.hari - 1 && allSigns(d.slice(i - p.hari + 1, i + 1).map((x) => x.lots), -1)),
   },
   {
-    id: "ma5_broker", name: "MA-5 + Broker Konsisten", sample: true,
+    id: "ma5_broker", name: "MA-5 + Broker Konsisten",
     params: [pHari(5, 10, "Hari net buy berturut-turut"), pAvg],
     rule: (p) => `Close di atas MA-5 dan satu Broker net buy ${p.hari} hari bursa berturut-turut`,
     test: (ctx, i, p) => i >= p.hari - 1 && ctx.bars[i].c > (maAt(ctx.bars, i, 5) ?? Infinity)
       && brokerWhere(ctx, i, (d) => d.slice(i - p.hari + 1, i + 1).every((x) => x.lots > 0)),
   },
   {
-    id: "top5_akm", name: "Akumulasi Top 5 Broker", sample: true,
+    id: "top5_akm", name: "Akumulasi Top 5 Broker",
     params: [
       pHari(5, 20, "Jendela hari"),
       { key: "rasio", label: "Net buy 5 pembeli terbesar ÷ net sell 5 penjual terbesar, minimal", def: 1.5, min: 1, max: 10, step: 0.1 },
@@ -276,28 +267,29 @@ const SCANNERS = [
   ...["akm_pasif", "dis_pasif"].map((id) => {
     const buy = id === "akm_pasif";
     return {
-      id, name: buy ? "Akumulasi Pasif" : "Distribusi Pasif", sample: true,
+      id, name: buy ? "Akumulasi Pasif" : "Distribusi Pasif",
       params: [
-        pHari(10, 30, "Jendela hari"),
-        { key: "minHari", label: `Hari net ${buy ? "buy" : "sell"} minimal`, def: 7, min: 1, max: 30, step: 1 },
+        pHari(10, 15, "Jendela hari"), // jendela + Baseline 20 hari harus muat di riwayat Broker
+        { key: "minHari", label: `Hari net ${buy ? "buy" : "sell"} minimal`, def: 7, min: 1, max: 15, step: 1 },
         { key: "rvolMax", label: "RVOL rata-rata maksimal", def: 1.5, min: 0.1, max: 10, step: 0.1 },
         { key: "gerak", label: "Pergerakan harga maksimal (%)", def: 5, min: 1, max: 50, step: 1 },
         pAvg,
       ],
-      rule: (p) => `Broker net ${buy ? "buy" : "sell"} ≥ ${p.minHari} dari ${p.hari} hari, RVOL rata-rata < ${fmtP(p.rvolMax)}, harga bergerak < ${fmtP(p.gerak)}%`,
+      rule: (p) => `Broker net ${buy ? "buy" : "sell"} ≥ ${p.minHari} dari ${p.hari} hari, RVOL rata-rata < ${fmtP(p.rvolMax)}, Harga Rata-rata Transaksi bergerak < ${fmtP(p.gerak)}%`,
       test: (ctx, i, p) => quiet(ctx, i, p) && brokerWhere(ctx, i, (d) => d.slice(i - p.hari + 1, i + 1).filter((x) => (buy ? x.lots > 0 : x.lots < 0)).length >= p.minHari),
     };
   }),
   ...["beli_masif", "jual_masif"].map((id) => {
     const buy = id === "beli_masif";
     return {
-      id, name: buy ? "Beli Masif" : "Jual Masif", sample: true,
+      id, name: buy ? "Beli Masif" : "Jual Masif",
       params: [{ key: "persen", label: "Net minimal (% Volume Harian)", def: 20, min: 1, max: 100, step: 1 }, pAvg],
       rule: (p) => `Satu Broker net ${buy ? "buy" : "sell"} ≥ ${fmtP(p.persen)}% Volume Harian`,
       test: (ctx, i, p) => brokerWhere(ctx, i, (d) => (buy ? d[i].lots : -d[i].lots) >= (p.persen / 100) * ctx.bars[i].v),
     };
   }),
 ];
+const SCANNERS = ALL_SCANNERS.filter((sc) => ACTIVE.includes(sc.id));
 
 // Parameter pengguna per Scanner (diisi app.js dari penyimpanan); kosong = bawaan.
 const SCANNER_PARAMS = {};
@@ -321,7 +313,7 @@ function brokerWhere({ flow }, i, ok) {
 
 // Jendela hari terakhir sepi: RVOL rata-rata di bawah batas dan harga bergerak di bawah batas.
 function quiet({ bars }, i, p) {
-  if (i < p.hari + 20) return false;
+  if (i < p.hari + 19) return false; // RVOL hari pertama jendela (i - hari + 1) butuh 20 hari sebelumnya
   const r = [];
   for (let k = i - p.hari + 1; k <= i; k++) r.push(rvolAt(bars, k) ?? 0);
   const closes = bars.slice(i - p.hari + 1, i + 1).map((b) => b.c);
@@ -359,6 +351,7 @@ function evaluate(events, base) {
 }
 
 // Isi s.hits[k].prob untuk Scanner berbasis harga: coba per Emiten, lalu semua Emiten.
+// Disembunyikan (ADR 0006): tidak dipanggil, karena riwayat Broker terlalu pendek untuk Scanner yang aktif.
 const BACKTEST_START = 70; // hari pertama yang dinilai; cukup untuk lookback parameter terbesar (Pasif 30 hari + Baseline 20 Hari)
 
 function computeProbabilities(stocks) {
@@ -390,14 +383,14 @@ function computeProbabilities(stocks) {
   }
 }
 
-// Scanner yang diloloskan Emiten pada hari bursa terakhir, dengan parameter pengguna.
-function computeHits(bars, flow) {
-  const last = bars.length - 1, ctx = { bars, flow }, hits = [];
+// Scanner aktif yang diloloskan pada hari terakhir ctx (brokerCtx), dengan parameter pengguna.
+function computeHits(ctx) {
+  const { bars, flow } = ctx, last = bars.length - 1, hits = [];
   for (const sc of SCANNERS) {
     const p = paramsOf(sc);
     const r = sc.test(ctx, last, p);
     if (!r) continue;
-    const hit = { id: sc.id, name: sc.name, sample: !!sc.sample };
+    const hit = { id: sc.id, name: sc.name };
     if (r.broker) {
       hit.broker = r.broker;
       hit.brokerLots = flow.broker[r.broker][last].lots;
@@ -409,10 +402,9 @@ function computeHits(bars, flow) {
   return hits;
 }
 
-// Hitung ulang hits dan probabilitas semua Emiten setelah parameter berubah.
+// Hitung ulang hits semua Emiten setelah parameter berubah.
 function rescan(stocks) {
-  for (const s of stocks) { s.hits = computeHits(s.bars, s.flow); s.mava = computeMava(s.bars); }
-  computeProbabilities(stocks);
+  for (const s of stocks) { s.hits = s.bctx ? computeHits(s.bctx) : []; s.mava = computeMava(s.bars); }
 }
 
 // === SCANNER MAVA ===
@@ -613,46 +605,49 @@ function computeMava(bars) {
   });
 }
 
-// true bila bar terakhir adalah hari ini (WIB) dan bursa belum tutup (16.15): volumenya belum sehari penuh, jadi RVOL sementara.
-// shortcut: tidak memperkirakan volume sampai tutup; Profil Volume butuh data intraday (ADR 0002)
-function sessionRunning(barTime, now = Date.now()) {
-  const wib = (t) => new Date(t + 7 * 3600_000).toISOString();
-  return wib(barTime).slice(0, 10) === wib(now).slice(0, 10) && wib(now).slice(11, 16) < "16:15";
-}
-
-// Gabungkan metadata + bar harian 2 tahun jadi baris Emiten untuk UI.
-function buildStock(meta, { meta: ym, bars }) {
+// Gabungkan metadata + bar harian + hari Broker jadi baris Emiten untuk UI.
+// days kosong (Broker belum tersimpan): tanpa hits dan Net Asing.
+function buildStock(meta, { meta: ym, bars }, days = []) {
   const n = bars.length, last = n - 1;
   const price = ym.regularMarketPrice ?? bars[last].c;
   const prev = bars[last - 1]?.c ?? price;
-  const flow = sampleFlow(meta.ticker, bars);
+  const bctx = days.length ? brokerCtx(days) : null;
   return Object.assign(meta, {
-    flash: meta.price == null ? 0 : Math.sign(price - meta.price), // arah perubahan sejak refresh sebelumnya
-    partial: sessionRunning(bars[last].t),
+    flash: meta.price == null ? 0 : Math.sign(price - meta.price), // arah perubahan sejak muat sebelumnya
     name: ym.shortName || ym.longName || meta.name || meta.ticker,
-    bars, flow, hits: computeHits(bars, flow), mava: computeMava(bars),
+    bars, bctx, hits: bctx ? computeHits(bctx) : [], mava: computeMava(bars),
+    brokerLoad: days.length ? { days, at: Date.now() } : undefined, // drawer memakai hari Broker yang sama; kosong = drawer mengambil sendiri
     price,
     chgPct: ym.regularMarketChangePercent ?? ((price - prev) / prev) * 100,
     volume: bars[last].v,
     rvol: rvolAt(bars, last),
     value: price * bars[last].v,
-    asingNet: flow.asing[last],
+    asingNet: bctx ? bctx.flow.asing.at(-1) : null,
     spark: bars.slice(-10).map((b) => b.c),
     asOf: ym.regularMarketTime * 1000,
   });
 }
 
-// Ambil banyak Emiten, maks 4 paralel, lalu hitung probabilitas. Kembalikan daftar kode yang gagal.
+// Harga + hari Broker satu Emiten. Broker gagal tidak menggagalkan harga.
+const loadOne = async (m) => buildStock(m, ...(await Promise.all([fetchDaily(m.ticker), fetchBroker(m.ticker).catch(() => [])])));
+
+// Hasil Scanner batch malam untuk seluruh BEI (Parameter Scanner bawaan): { date, rows: [{ ticker, name, avgPrice, volume, value, asingNet, hits }] }.
+async function fetchScan() {
+  const r = await apiFetch("/api/scan");
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+// Ambil banyak Emiten, maks 4 paralel. Kembalikan daftar kode yang gagal.
 async function loadStocks(metas) {
   const failed = [], queue = [...metas];
   const worker = async () => {
     for (let m; (m = queue.shift()); ) {
-      try { buildStock(m, await fetchChart(`${m.ticker}.JK`, "2y", "1d")); }
+      try { await loadOne(m); }
       catch { failed.push(m.ticker); }
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
-  computeProbabilities(metas.filter((m) => m.bars));
   return failed;
 }
 
@@ -684,5 +679,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, consistentBuyers, maAt, dominantBrokers, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, sessionRunning, IDX_UNIVERSE };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, IDX_UNIVERSE };
 }
