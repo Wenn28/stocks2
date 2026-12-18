@@ -255,10 +255,11 @@ assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten te
     if (p !== '/v2/daily/NOPE/' && /^\/v2\/daily\/\w+\/$/.test(p)) return []; // universe tiruan tanpa harga; NOPE = kode tidak dikenal (404)
     return null;
   };
-  let tgOk = true;
+  let tgOk = true, open = true;
   global.fetch = async (url, opt) => {
     if (url.endsWith('/pipeline')) return { ok: true, json: async () => JSON.parse(opt.body).map((c) => ({ result: exec(c) })) };
     const u = new URL(url);
+    if (u.host === 'query1.finance.yahoo.com') return { ok: true, json: async () => ({ chart: { result: [{ timestamp: open ? [Date.parse(`${LAST}T02:00:00Z`) / 1000] : [Date.parse('2026-12-17T02:00:00Z') / 1000] }] } }) };
     if (u.host === 'api.sectors.app') {
       const body = fakeSectors(u);
       return { ok: body !== null, status: body === null ? 404 : 200, json: async () => body };
@@ -321,6 +322,13 @@ assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten te
   assert.ok(![...db.keys()].some((k) => k.startsWith('alert:')), 'tanda anti-spam dibatalkan');
   tgOk = true;
   assert.strictEqual((await sync(quiet)).notified, 1, 'run berikutnya mengirim');
+
+  // Libur bursa (IHSG tanpa bar hari ini): batch dilewati, tidak ada panggilan Sectors
+  hits.length = 0;
+  open = false;
+  assert.strictEqual((await sync(quiet)).skipped, true);
+  assert.strictEqual(hits.length, 0, 'libur: 0 kredit');
+  open = true;
 
   // API dari Redis batch: Broker dan hasil Scanner tanpa kredit
   const broker = require('./api/broker.js'), scanApi = require('./api/scan.js'), daily = require('./api/daily.js');

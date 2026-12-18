@@ -142,8 +142,23 @@ function buildAlerts(rows, dateLabel) {
   return msgs;
 }
 
+// Libur bursa: IHSG di Yahoo (gratis) tidak punya bar hari ini. Yahoo gagal dihubungi = anggap buka,
+// lebih baik memakai kredit daripada melewatkan hari bursa.
+async function marketOpen(today) {
+  try {
+    const r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/%5EJKSE?range=5d&interval=1d', { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(15_000) });
+    return (await r.json()).chart.result[0].timestamp.some((t) => dayWib(t * 1000) === today);
+  } catch {
+    return true;
+  }
+}
+
 async function run({ wait = sleep, log = console.log, now = Date.now() } = {}) {
   const today = dayWib(now), failed = [];
+  if (!(await marketOpen(today))) {
+    log(`${today}: bursa libur, batch dilewati tanpa memakai kredit.`);
+    return { skipped: true, brokerDates: 0, emiten: 0, scanRows: 0, failed, notified: 0, messages: 0 };
+  }
   const [datesRaw, symsRaw, codesRaw, hasNames] = await redis(['GET', 'broker:dates'], ['GET', 'broker:symbols'], ['GET', 'brokers'], ['EXISTS', 'sectors']);
   const dates = JSON.parse(datesRaw || '[]'), symbols = JSON.parse(symsRaw || '[]');
   let codes = JSON.parse(codesRaw || 'null');
