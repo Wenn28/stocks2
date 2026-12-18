@@ -1,6 +1,7 @@
 // === DATA PASAR ===
 // Harga dan volume: Yahoo Finance lewat /api/chart (ADR 0003).
-// Data asing dan broker: DATA CONTOH buatan generator di bawah, sampai sumber Sectors dipasang (ADR 0003).
+// Drawer Detail Emiten memakai data Broker asli dari Sectors (brokerFlow). Scanner, kolom Asing, dan Alert
+// masih memakai DATA CONTOH buatan generator di bawah, karena butuh data semua Emiten tiap refresh (ADR 0003).
 // shortcut: universe 45 Emiten likuid pilihan tangan (bukan daftar indeks resmi), satu request per Emiten tiap refresh; seluruh BEI butuh daftar dari Sectors dan cache di server
 // Nama Emiten diambil dari Yahoo saat data termuat (buildStock).
 const IDX_UNIVERSE = [
@@ -99,6 +100,32 @@ function sampleFlow(ticker, bars) {
     });
   }
   return { asing, broker };
+}
+
+// === DATA BROKER ASLI (Sectors lewat /api/broker) ===
+async function fetchBroker(ticker) {
+  const r = await apiFetch(`/api/broker?s=${encodeURIComponent(ticker)}`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j.days;
+}
+
+// Hari Sectors -> { flow, from, to } sejajar dengan bars, bentuk flow sama dengan sampleFlow (lembar, bukan lot).
+// from..to = indeks bar pertama dan terakhir yang punya data Broker; null bila tidak ada hari yang cocok.
+const wibDay = (t) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(t);
+function brokerFlow(bars, days) {
+  const byDay = new Map(days.map((d) => [d.date, d]));
+  const day = bars.map((b) => byDay.get(wibDay(b.t)));
+  const from = day.findIndex(Boolean), to = day.findLastIndex(Boolean);
+  if (from < 0) return null;
+  const zero = { lots: 0, value: 0, gross: 0, grossValue: 0 }; // Broker tanpa transaksi hari itu
+  const codes = [...new Set(days.flatMap((d) => Object.keys(d.b)))].sort();
+  const broker = Object.fromEntries(codes.map((c) => [c, day.map((d) => {
+    const x = d?.b[c];
+    return x ? { lots: x[0] * 100, value: x[1], gross: x[2] * 100, grossValue: x[3] } : zero;
+  })]));
+  // asing null = Sectors belum merilis data asing hari itu
+  return { flow: { broker, asing: day.map((d) => (d?.f == null ? (d ? null : 0) : d.f * 100)) }, from, to };
 }
 
 // Harga Rata-rata Broker: nilai bersih / lembar bersih selama `days` hari bursa sampai hari ke-i.
@@ -657,5 +684,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, consistentBuyers, maAt, dominantBrokers, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, sessionRunning, IDX_UNIVERSE };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, consistentBuyers, maAt, dominantBrokers, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, sessionRunning, IDX_UNIVERSE };
 }

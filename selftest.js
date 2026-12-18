@@ -1,6 +1,6 @@
 // Cek kecil untuk perhitungan di public/data.js, PIN di api/, dan batch Alert di scripts/. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, consistentBuyers, maAt, dominantBrokers, computeMava, MAVA_SCANNERS, MAVA_BM, sessionRunning, IDX_UNIVERSE } = require('./public/data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, SCANNER_PARAMS, paramsOf, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, consistentBuyers, maAt, dominantBrokers, computeMava, MAVA_SCANNERS, MAVA_BM, sessionRunning, IDX_UNIVERSE } = require('./public/data.js');
 
 // Broker Summary hari ke-1 sampai ke-2: net buy dan net sell terpisah, urut nilai bersih, avg = nilai bersih / lembar bersih
 const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) => ({ lots, value, gross, grossValue });
@@ -15,6 +15,20 @@ const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) =>
   const cc = bs.all.find((r) => r.code === 'CC');
   assert.deepStrictEqual([cc.gross, cc.grossAvg], [4, 105], 'total vol = beli + jual, avg = nilai gross / lembar gross');
   assert.strictEqual(brokerSummary({ flow }, 0, 0).sell.length, 1, 'periode 1 hari');
+}
+
+// Data Broker asli: hari Sectors dipasang ke indeks bar per tanggal WIB, lot -> lembar, Broker absen = nol
+{
+  const bars = ['2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'].map((x) => ({ t: Date.parse(`${x}T02:00:00Z`) })); // 09.00 WIB
+  const days = [{ date: '2026-12-16', f: 3, b: { AG: [10, 6000, 12, 7200] } }, { date: '2026-12-17', f: -1, b: { AG: [-2, -1200, 2, 1200], ZP: [5, 3000, 5, 3000] } }];
+  const real = brokerFlow(bars, days);
+  assert.deepStrictEqual([real.from, real.to], [1, 2]);
+  assert.deepStrictEqual(real.flow.broker.AG[1], { lots: 1000, value: 6000, gross: 1200, grossValue: 7200 });
+  assert.deepStrictEqual(real.flow.broker.ZP[1], { lots: 0, value: 0, gross: 0, grossValue: 0 }, 'Broker absen hari itu');
+  assert.deepStrictEqual(real.flow.asing, [0, 300, -100, 0]);
+  assert.deepStrictEqual(brokerSummary(real, 1, 2).buy.map((r) => [r.code, r.value]), [['AG', 4800], ['ZP', 3000]]);
+  assert.strictEqual(brokerFlow(bars, [{ date: '2025-01-02', f: 0, b: {} }]), null, 'tidak ada tanggal yang cocok');
+  assert.deepStrictEqual(brokerFlow(bars, [{ date: '2026-12-18', f: null, b: {} }]).flow.asing, [0, 0, 0, null], 'data asing belum dirilis');
 }
 
 // Broker konsisten, MA-5, Broker Dominan
