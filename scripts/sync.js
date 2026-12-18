@@ -34,8 +34,8 @@ async function call(path, params, wait) {
     try {
       return await sectors(path, params);
     } catch (e) {
-      if (k >= 4 || !/HTTP (429|5\d\d)|abort|timeout|fetch failed/i.test(e.message)) throw e;
-      await wait(2000 * 2 ** (k - 1));
+      if (k >= 8 || !/HTTP (429|5\d\d)|abort|timeout|fetch failed/i.test(e.message)) throw e;
+      await wait(Math.min(60_000, 5000 * 2 ** (k - 1))); // 5, 10, 20, 40, lalu 60 detik: batas kecepatan Sectors tidak diumumkan
     }
   }
 }
@@ -69,7 +69,7 @@ async function setMany(pairs) {
 async function fetchBrokerDays(codes, from, to, wait) {
   const acc = {}, released = new Set();
   const jobs = codes.flatMap((code) => windows(from, to, 14).map(([a, b]) => [code, a, b]));
-  await pool(jobs, 4, async ([code, a, b]) => {
+  await pool(jobs, 2, async ([code, a, b]) => {
     const r = await call(`/v2/broker-activity/${code}/`, { start: a, end: b }, wait);
     for (const { date, summary } of r.data) {
       for (const x of summary) {
@@ -103,7 +103,7 @@ async function refreshNames(wait) {
 async function syncDaily(today, wait, failed) {
   const stored = await getMany(IDX_UNIVERSE.map((m) => `daily:${m.ticker}`));
   const out = {};
-  await pool(IDX_UNIVERSE.map((m, k) => [m.ticker, stored[k] || []]), 4, async ([t, bars]) => {
+  await pool(IDX_UNIVERSE.map((m, k) => [m.ticker, stored[k] || []]), 2, async ([t, bars]) => {
     const from = bars.length ? addDays(iso(bars.at(-1).t), 1) : addDays(today, -365);
     try {
       for (const [a, b] of windows(from, today, 90)) bars.push(...dailyBars(await call(`/v2/daily/${t}/`, { start: a, end: b }, wait)));
