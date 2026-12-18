@@ -384,8 +384,11 @@ function computeProbabilities(stocks) {
 }
 
 // Scanner aktif yang diloloskan pada hari terakhir ctx (brokerCtx), dengan parameter pengguna.
-function computeHits(ctx) {
+// Emiten dengan Nilai Transaksi hari itu di bawah `minNilai` tidak diperiksa: saham sepi mudah dikuasai satu Broker.
+const MIN_NILAI = 1e9;
+function computeHits(ctx, minNilai = MIN_NILAI) {
   const { bars, flow } = ctx, last = bars.length - 1, hits = [];
+  if (!(bars[last]?.value >= minNilai)) return hits;
   for (const sc of SCANNERS) {
     const p = paramsOf(sc);
     const r = sc.test(ctx, last, p);
