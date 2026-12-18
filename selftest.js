@@ -125,11 +125,14 @@ for (const s of ALL_SCANNERS) assert.ok(s.rule(paramsOf(s)) && s.params.every((p
 // 4 Scanner aktif dari hari Broker: AA beli 5 lot dari BB @100 setiap hari, volume rata (RVOL 1), harga diam
 const steadyDays = (n, last = '2026-12-18') => Array.from({ length: n }, (_, k) => ({
   date: new Date(Date.parse(last) - (n - 1 - k) * 86_400_000).toISOString().slice(0, 10),
-  f: 1, b: { AA: [5, 50_000, 5, 50_000], BB: [-5, -50_000, 5, 50_000] },
+  f: 1, b: { AA: [100_000, 1e9, 100_000, 1e9], BB: [-100_000, -1e9, 100_000, 1e9] },
 }));
 {
-  const ids = (days) => computeHits(brokerCtx(days)).map((h) => [h.id, h.broker]);
+  const ids = (days) => computeHits(brokerCtx(days), 0).map((h) => [h.id, h.broker]);
   assert.deepStrictEqual(ids(steadyDays(30)), [['akm_pasif', 'AA'], ['dis_pasif', 'BB'], ['beli_masif', 'AA'], ['jual_masif', 'BB']]);
+  const thin = steadyDays(30).map((d) => ({ ...d, b: { AA: [5, 50_000, 5, 50_000], BB: [-5, -50_000, 5, 50_000] } }));
+  assert.deepStrictEqual(computeHits(brokerCtx(thin)), [], 'Nilai Transaksi Rp50 ribu < minimal Rp1 miliar: tidak diperiksa');
+  assert.strictEqual(computeHits(brokerCtx(steadyDays(30))).length, 4, 'tepat Rp1 miliar: lolos');
   assert.deepStrictEqual(ids(steadyDays(29)).map(([id]) => id), ['beli_masif', 'jual_masif'], 'Pasif butuh 10 hari + Baseline 20 Hari = 30 hari bursa');
   const moving = steadyDays(30).map((d, k) => ({ ...d, b: { AA: [5, 50_000 + k * 500, 5, 50_000 + k * 500], BB: [-5, -50_000 - k * 500, 5, 50_000 + k * 500] } }));
   assert.ok(!ids(moving).some(([id]) => id === 'akm_pasif'), 'Harga Rata-rata Transaksi naik 120 -> 129 dalam jendela 10 hari: bergerak > 5%');
@@ -208,13 +211,15 @@ process.env.ADMIN_PIN = '111111';
 assert.ok(!authed(as(tok)), 'ganti PIN membatalkan sesi lama');
 process.env.ADMIN_PIN = '482913';
 
-// Notifikasi: format ringkas, dipecah di batas 4096 karakter Telegram tanpa memotong Emiten
-const row = { ticker: 'BBCA', close: 9875, chgPct: 2.3, high: 9900, low: 9700, volume: 12_300_000, value: 121.5e9, hits: [{ name: 'Akumulasi Pasif' }, { name: 'Beli Masif' }], topBuy: ['YP', 'CC', 'PD'] };
+// Notifikasi: Broker Akumulasi Pasif lalu Broker Beli Masif, dipecah di batas 4096 karakter Telegram tanpa memotong Emiten
+const row = { ticker: 'BBCA', sector: 'Financials', close: 9875, hits: [{ id: 'akm_pasif', broker: 'AK', avgPrice: 9640.4 }, { id: 'dis_pasif', broker: 'YP' }, { id: 'beli_masif', broker: 'ZP', avgPrice: 9810 }] };
 const [one] = buildAlerts([row], 'Jumat, 11 Des 2026');
-assert.strictEqual(one.replace(/\u00a0/g, ' '), 'SahamPulse: Jumat, 11 Des 2026\n\nBBCA Rp9.875 (+2,30%)\nH 9.900 · L 9.700 · Vol 123 rb lot · Nilai Rp121,5 M\nLolos: Akumulasi Pasif, Beli Masif\nTop net buy Broker: YP, CC, PD');
+assert.strictEqual(one, 'SahamPulse: Jumat, 11 Des 2026\n\n#BBCA\n#Financials\n#Rp9.875\nAkumulasi 🔴Masif 🟢Pasif\n#diakumulasi dengan Top 1 broker : AK (Rp9.640)\n#diakumulasi dengan Top 2 broker : ZP (Rp9.810)');
+const same = { ...row, sector: undefined, hits: [{ id: 'akm_pasif', broker: 'AK', avgPrice: 100 }, { id: 'beli_masif', broker: 'AK', avgPrice: 100 }] };
+assert.strictEqual(buildAlerts([same], 'x')[0], 'SahamPulse: x\n\n#BBCA\n#Rp9.875\nAkumulasi 🔴Masif 🟢Pasif\n#diakumulasi dengan Top 1 broker : AK (Rp100)', 'Broker sama cukup sekali; tanpa sektor baris sektor dilewati');
 const many = buildAlerts(Array(80).fill(row), 'Senin');
 assert.ok(many.length > 1 && many.every((m) => m.length <= 4096 && m.startsWith('SahamPulse: Senin')));
-assert.strictEqual(many.join('').split('BBCA Rp').length - 1, 80, 'semua Emiten terkirim');
+assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten terkirim');
 
 (async () => {
   const db = new Map(), sent = [], hits = [];
@@ -240,11 +245,11 @@ assert.strictEqual(many.join('').split('BBCA Rp').length - 1, 80, 'semua Emiten 
     const p = u.pathname, q = u.searchParams;
     hits.push(p);
     if (p === '/v2/brokers/') return [{ code: 'AA' }, { code: 'BB' }];
-    if (p === '/v2/companies/') return [{ symbol: 'XYZ.JK', company_name: 'PT XYZ Tbk' }];
+    if (p === '/v2/companies/') return { results: [{ symbol: 'XYZ.JK', company_name: 'PT XYZ Tbk', query_values: { sector: 'Energy', sub_sector: 'Coal' } }], pagination: { has_next: false } };
     const ba = /^\/v2\/broker-activity\/(\w+)\/$/.exec(p);
     if (ba) {
       const sign = ba[1] === 'AA' ? 1 : -1, f = (d) => (d === LAST ? {} : { f_blot: 1, f_slot: 0 });
-      return { data: range(q.get('start'), q.get('end')).map((date) => ({ date, summary: [{ symbol: 'XYZ.JK', nlot: 5 * sign, nval: 50_000 * sign, blot: sign > 0 ? 5 : 0, slot: sign > 0 ? 0 : 5, bval: sign > 0 ? 50_000 : 0, sval: sign > 0 ? 0 : 50_000, ...f(date) }] })) };
+      return { data: range(q.get('start'), q.get('end')).map((date) => ({ date, summary: [{ symbol: 'XYZ.JK', nlot: 100_000 * sign, nval: 1e9 * sign, blot: sign > 0 ? 100_000 : 0, slot: sign > 0 ? 0 : 100_000, bval: sign > 0 ? 1e9 : 0, sval: sign > 0 ? 0 : 1e9, ...f(date) }] })) };
     }
     if (p === '/v2/daily/XYZ/') return [{ date: '2026-12-17', open: 100, high: 101, low: 99, close: 100, volume: 1000 }, { date: LAST, open: null, high: null, low: null, close: 102, volume: 1000 }];
     if (p !== '/v2/daily/NOPE/' && /^\/v2\/daily\/\w+\/$/.test(p)) return []; // universe tiruan tanpa harga; NOPE = kode tidak dikenal (404)
@@ -292,7 +297,7 @@ assert.strictEqual(many.join('').split('BBCA Rp').length - 1, 80, 'semua Emiten 
   assert.strictEqual(hits.filter((p) => p.startsWith('/v2/broker-activity/')).length, 8, '2 Broker x 4 potongan 14 hari');
   assert.ok(first.notified === 1 && first.messages === 1 && sent.length === 1);
   assert.strictEqual(sent[0].chat_id, '-100123');
-  assert.match(sent[0].text, /^SahamPulse: .*\n\nXYZ Rp102 \(\+2,00%\)\nH 102 · L 102[\s\S]*Lolos: Akumulasi Pasif, Distribusi Pasif, Beli Masif, Jual Masif\nTop net buy Broker: AA$/);
+  assert.match(sent[0].text, /^SahamPulse: .*\n\n#XYZ\n#Energy\n#Rp102\nAkumulasi 🔴Masif 🟢Pasif\n#diakumulasi dengan Top 1 broker : AA \(Rp100\)$/);
   const days = JSON.parse(db.get('broker:sym:XYZ'));
   assert.strictEqual(days.length, 35, 'disimpan 35 hari bursa');
   assert.deepStrictEqual([days.at(-1).f, days.at(-2).f], [null, 2], 'asing hari terakhir belum dirilis; AA dan BB masing-masing f_blot 1');

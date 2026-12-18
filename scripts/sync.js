@@ -19,7 +19,6 @@ const dayWib = (t) => iso(t + 7 * 3_600_000);
 const minDay = (a, b) => (a < b ? a : b);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const num = (n, d = 0) => n.toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
-const compact = (n) => n.toLocaleString('id-ID', { notation: 'compact', maximumFractionDigits: 1 });
 
 // [a, b] per `span` hari kalender, menutup from..to.
 function windows(from, to, span) {
@@ -87,16 +86,22 @@ async function fetchBrokerDays(codes, from, to, wait) {
   return { acc, released };
 }
 
-// Nama Emiten dari daftar perusahaan Sectors (1 kredit per 200), disimpan 30 hari.
+// Nama dan sektor Emiten dari daftar perusahaan Sectors (1 kredit per 200), disimpan 30 hari.
+// `where` yang selalu benar hanya supaya Sectors ikut mengembalikan sektor di query_values.
 async function refreshNames(wait) {
-  const names = [];
+  const names = [], sectorsOf = [];
   for (let offset = 0; offset < 2000; offset += 200) {
-    const r = await call('/v2/companies/', { limit: 200, offset }, wait);
+    const r = await call('/v2/companies/', { where: "sector like '%'", include_query_values: true, limit: 200, offset }, wait);
     const list = r.results ?? r.data ?? r;
-    for (const c of list) names.push(c.symbol.replace(/\.JK$/i, ''), c.company_name);
+    for (const c of list) {
+      const s = c.symbol.replace(/\.JK$/i, '');
+      names.push(s, c.company_name);
+      if (c.query_values?.sector) sectorsOf.push(s, c.query_values.sector);
+    }
     if (list.length < 200 || r.pagination?.has_next === false) break;
   }
   if (names.length) await redis(['HSET', 'names', ...names], ['EXPIRE', 'names', 30 * 86400]);
+  if (sectorsOf.length) await redis(['HSET', 'sectors', ...sectorsOf], ['EXPIRE', 'sectors', 30 * 86400]);
 }
 
 // Harga harian 45 Emiten universe sampai `today`: lanjut dari bar terakhir yang tersimpan, run pertama 1 tahun.
@@ -122,10 +127,11 @@ function buildAlerts(rows, dateLabel) {
   const msgs = [];
   let cur = head;
   for (const r of rows) {
-    const block = `\n\n${r.ticker} Rp${num(r.close)} (${r.chgPct >= 0 ? '+' : ''}${num(r.chgPct, 2)}%)`
-      + `\nH ${num(r.high)} · L ${num(r.low)} · Vol ${compact(r.volume / 100)} lot · Nilai Rp${compact(r.value)}`
-      + `\nLolos: ${r.hits.map((h) => h.name).join(', ')}`
-      + (r.topBuy.length ? `\nTop net buy Broker: ${r.topBuy.join(', ')}` : '');
+    // Broker Akumulasi Pasif lalu Broker Beli Masif; Broker yang sama cukup sekali
+    const buyers = ['akm_pasif', 'beli_masif'].map((id) => r.hits.find((h) => h.id === id)).filter((h, k, a) => h?.broker && a.findIndex((x) => x?.broker === h.broker) === k);
+    const block = `\n\n#${r.ticker}` + (r.sector ? `\n#${r.sector}` : '') + `\n#Rp${num(r.close)}`
+      + `\nAkumulasi 🔴Masif 🟢Pasif`
+      + buyers.map((h, k) => `\n#diakumulasi dengan Top ${k + 1} broker : ${h.broker}${h.avgPrice ? ` (Rp${num(Math.round(h.avgPrice))})` : ''}`).join('');
     if (cur.length + block.length > 4096) {
       msgs.push(cur);
       cur = `${head} (lanjutan)`;
@@ -138,7 +144,7 @@ function buildAlerts(rows, dateLabel) {
 
 async function run({ wait = sleep, log = console.log, now = Date.now() } = {}) {
   const today = dayWib(now), failed = [];
-  const [datesRaw, symsRaw, codesRaw, hasNames] = await redis(['GET', 'broker:dates'], ['GET', 'broker:symbols'], ['GET', 'brokers'], ['EXISTS', 'names']);
+  const [datesRaw, symsRaw, codesRaw, hasNames] = await redis(['GET', 'broker:dates'], ['GET', 'broker:symbols'], ['GET', 'brokers'], ['EXISTS', 'sectors']);
   const dates = JSON.parse(datesRaw || '[]'), symbols = JSON.parse(symsRaw || '[]');
   let codes = JSON.parse(codesRaw || 'null');
   if (!codes) {
@@ -172,8 +178,8 @@ async function run({ wait = sleep, log = console.log, now = Date.now() } = {}) {
 
   // 3. Scanner seluruh BEI, hanya Emiten yang ditransaksikan di hari bursa terakhir
   const last = allDates.at(-1), rows = [];
-  const flat = last ? await redis(['HGETALL', 'names']) : [[]];
-  const names = Object.fromEntries((flat[0] || []).flatMap((v, i, a) => (i % 2 ? [] : [[v, a[i + 1]]])));
+  const flat = last ? await redis(['HGETALL', 'names'], ['HGETALL', 'sectors']) : [[], []];
+  const [names, sectorOf] = flat.map((f) => Object.fromEntries((f || []).flatMap((v, i, a) => (i % 2 ? [] : [[v, a[i + 1]]]))));
   for (const s of keep) {
     const days = blobs[s], i = days.length - 1;
     if (days[i].date !== last || !Object.keys(days[i].b).length) continue;
@@ -206,10 +212,10 @@ async function run({ wait = sleep, log = console.log, now = Date.now() } = {}) {
       const bars = daily[r.ticker] || dailyBars(await call(`/v2/daily/${r.ticker}/`, { start: addDays(last, -10), end: last }, wait));
       const k = bars.findIndex((x) => iso(x.t) === last), bar = bars[k], prev = bars[k - 1];
       if (!bar) throw new Error('harga hari itu belum ada');
-      msgRows.push({ ...r, close: bar.c, chgPct: prev ? ((bar.c - prev.c) / prev.c) * 100 : 0, high: bar.h, low: bar.l, volume: bar.v, value: bar.c * bar.v });
+      msgRows.push({ ...r, sector: sectorOf[r.ticker], close: bar.c, chgPct: prev ? ((bar.c - prev.c) / prev.c) * 100 : 0, high: bar.h, low: bar.l, volume: bar.v, value: bar.c * bar.v });
     } catch (e) {
       failed.push(`${r.ticker}: ${e.message}`);
-      msgRows.push({ ...r, close: r.avgPrice, chgPct: 0, high: r.avgPrice, low: r.avgPrice }); // tetap dikabarkan dengan Harga Rata-rata Transaksi
+      msgRows.push({ ...r, sector: sectorOf[r.ticker], close: r.avgPrice, chgPct: 0, high: r.avgPrice, low: r.avgPrice }); // tetap dikabarkan dengan Harga Rata-rata Transaksi
     }
   }
   if (!msgRows.length) return result;

@@ -37,7 +37,7 @@ _Avoid_: Tag, kategori, folder
 ### Scanner
 
 **Scanner**:
-Aturan bernama yang menyaring Emiten berdasarkan data pasar satu hari bursa. Aplikasi punya beberapa Scanner, dijalankan bersamaan, dan sebuah Emiten bisa lolos lebih dari satu. Angka dalam definisi Scanner adalah Parameter Scanner bawaan.
+Aturan bernama yang menyaring Emiten berdasarkan data pasar satu hari bursa. Aplikasi punya beberapa Scanner, dijalankan bersamaan, dan sebuah Emiten bisa lolos lebih dari satu. Hanya Emiten dengan nilai transaksi hari itu minimal Rp1 miliar yang diperiksa. Angka dalam definisi Scanner adalah Parameter Scanner bawaan.
 _Avoid_: Sinyal, preset, screener, filter
 
 **Parameter Scanner**:
