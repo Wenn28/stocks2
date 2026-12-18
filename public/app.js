@@ -552,13 +552,38 @@ function brokerRows(rows, color, max, emptyMsg) {
     </div>`).join("");
 }
 
-// Indeks bar [from, to] periode Broker Summary; from > to bila rentang tanggal tidak berisi hari bursa.
-function periodRange(s) {
-  const last = s.bars.length - 1;
-  if (state.detailPeriod !== "custom") return [Math.max(0, last - state.detailPeriod + 1), last];
-  const days = s.bars.map((b) => isoDay(b.t));
+// Data Broker asli (Sectors) dimuat saat drawer dibuka, disimpan di s.brokerLoad: { loading } | { error } | { days, at }.
+async function loadBroker(s) {
+  const b = s.brokerLoad;
+  if (b?.loading || (b?.days && Date.now() - b.at < 3_600_000)) return; // server mengambil ulang potongan terbaru tiap jam
+  s.brokerLoad = { loading: true };
+  try {
+    s.brokerLoad = { days: await fetchBroker(s.ticker), at: Date.now() };
+  } catch (e) {
+    s.brokerLoad = { error: e.message };
+  }
+  if (state.detailTicker === s.ticker) renderDetail();
+}
+
+// { flow, from, to } untuk drawer, atau pesan state (memuat, gagal, kosong) sebagai { msg, retry }.
+// Disusun ulang bila bars berganti (refresh), karena indeks bar bisa bergeser.
+function brokerOf(s) {
+  const b = s.brokerLoad;
+  if (!b || b.loading) return { msg: "Memuat data Broker dari Sectors..." };
+  if (b.error) return { msg: `Data Broker gagal dimuat: ${esc(b.error)}`, retry: true };
+  if (b.bars !== s.bars) Object.assign(b, { bars: s.bars, real: brokerFlow(s.bars, b.days) });
+  return b.real ?? { msg: "Sectors belum punya data Broker untuk Emiten ini." };
+}
+
+const brokerMsgHtml = ({ msg, retry }) => `<p class="muted-note" style="margin-top:12px;" role="status">${msg}</p>${retry ? `<button class="btn btn-secondary" style="margin-top:8px;" data-broker-retry data-focus="bretry">Coba lagi</button>` : ""}`;
+const brokerSource = (s, b) => `Sumber: Sectors, data sampai ${fmtShort.format(s.bars[b.to].t)}.`;
+
+// Indeks bar [from, to] periode Broker Summary, dibatasi ke hari yang punya data Broker; from > to bila kosong.
+function periodRange(s, b) {
+  if (state.detailPeriod !== "custom") return [Math.max(b.from, b.to - state.detailPeriod + 1), b.to];
+  const days = s.bars.map((x) => isoDay(x.t));
   const from = days.findIndex((d) => d >= state.detailRange.from);
-  return [from < 0 ? last + 1 : from, days.findLastIndex((d) => d <= state.detailRange.to)];
+  return [from < 0 ? b.to + 1 : Math.max(from, b.from), Math.min(days.findLastIndex((d) => d <= state.detailRange.to), b.to)];
 }
 
 const sortBtn = (key, label, sort, attr, cls = "num") => {
@@ -576,16 +601,19 @@ function rekapHtml(all) {
 }
 
 function brokerSectionHtml(s) {
-  const n = state.detailPeriod, [from, to] = periodRange(s);
+  const b = brokerOf(s);
+  if (!b.flow) return `<section class="card detail-section"><h3>Broker Summary</h3>${brokerMsgHtml(b)}</section>`;
+  const n = state.detailPeriod, [from, to] = periodRange(s, b);
   const tabs = DETAIL_PERIODS.map(([d, label]) => `<button class="pill-tab ${n === d ? "active" : ""}" data-period="${d}" data-focus="p${d}" aria-pressed="${n === d}">${label}</button>`).join("");
+  const minDay = isoDay(s.bars[b.from].t), maxDay = isoDay(s.bars[b.to].t);
   const range = n === "custom" ? `<div class="range-row">
-      <div><label class="field-lbl" for="rangeFrom">Dari</label><input class="input" type="date" id="rangeFrom" data-range="from" data-focus="rfrom" min="${isoDay(s.bars[0].t)}" max="${isoDay(s.bars.at(-1).t)}" value="${state.detailRange.from}"></div>
-      <div><label class="field-lbl" for="rangeTo">Sampai</label><input class="input" type="date" id="rangeTo" data-range="to" data-focus="rto" min="${isoDay(s.bars[0].t)}" max="${isoDay(s.bars.at(-1).t)}" value="${state.detailRange.to}"></div>
+      <div><label class="field-lbl" for="rangeFrom">Dari</label><input class="input" type="date" id="rangeFrom" data-range="from" data-focus="rfrom" min="${minDay}" max="${maxDay}" value="${state.detailRange.from}"></div>
+      <div><label class="field-lbl" for="rangeTo">Sampai</label><input class="input" type="date" id="rangeTo" data-range="to" data-focus="rto" min="${minDay}" max="${maxDay}" value="${state.detailRange.to}"></div>
     </div>` : "";
-  const head = `<div class="card-header"><h3>Broker Summary</h3><span class="badge badge-amber">Data contoh</span></div>
+  const head = `<h3>Broker Summary</h3>
     <div class="period-tabs" role="group" aria-label="Periode Broker Summary">${tabs}</div>${range}`;
-  if (from > to) return `<section class="card detail-section">${head}<p class="muted-note" style="margin-top:12px;">Tidak ada hari bursa pada rentang tanggal ini. Pilih tanggal awal yang tidak lebih besar dari tanggal akhir.</p></section>`;
-  const bs = brokerSummary(s, from, to);
+  if (from > to) return `<section class="card detail-section">${head}<p class="muted-note" style="margin-top:12px;">Tidak ada hari bursa dengan data Broker pada rentang ini. Data Broker tersedia ${fmtShort.format(s.bars[b.from].t)} sampai ${fmtShort.format(s.bars[b.to].t)}.</p></section>`;
+  const bs = brokerSummary(b, from, to), miss = b.flow.asing.slice(from, to + 1).indexOf(null);
   const max = Math.max(1, ...[...bs.buy, ...bs.sell].map((r) => Math.abs(r.value)));
   return `<section class="card detail-section">${head}
       <p class="muted-note tnum" style="margin-top:10px;">${fmtShort.format(s.bars[from].t)} sampai ${fmtShort.format(s.bars[to].t)} (${to - from + 1} hari bursa)</p>
@@ -593,35 +621,40 @@ function brokerSectionHtml(s) {
         <div><h4 style="color:var(--green)">Top 5 net buy</h4>${brokerRows(bs.buy, "var(--green)", max, "Tidak ada Broker net buy pada periode ini.")}</div>
         <div><h4 style="color:var(--red)">Top 5 net sell</h4>${brokerRows(bs.sell, "var(--red)", max, "Tidak ada Broker net sell pada periode ini.")}</div>
       </div>
-      <p class="tnum" style="font-size:12px;margin-top:10px;">Net asing: <strong style="color:${bs.asing >= 0 ? "var(--green)" : "var(--red)"}">${signed(bs.asing / 100, fmtCompact)} lot</strong></p>
+      <p class="tnum" style="font-size:12px;margin-top:10px;">${miss >= 0
+        ? `Net asing: <span class="muted-note">belum tersedia, Sectors belum merilis data asing ${fmtShort.format(s.bars[from + miss].t)}.</span>`
+        : `Net asing: <strong style="color:${bs.asing >= 0 ? "var(--green)" : "var(--red)"}">${signed(bs.asing / 100, fmtCompact)} lot</strong>`}</p>
       <h4 class="detail-sub">Rekap semua Broker</h4>
       ${rekapHtml(bs.all)}
-      <p class="muted-note" style="margin-top:6px;">Data Broker dan asing masih data contoh sampai sumber Sectors dipasang. Top 5: avg = Harga Rata-rata Broker (nilai bersih ÷ lembar bersih). Rekap: total vol = lot beli + jual, avg harga = rata-rata semua transaksinya.</p>
+      <p class="muted-note" style="margin-top:6px;">${brokerSource(s, b)} Top 5: avg = Harga Rata-rata Broker (nilai bersih ÷ lembar bersih). Rekap: total vol = lot beli + jual, avg harga = rata-rata semua transaksinya.</p>
     </section>`;
 }
 
 function ma5Html(s) {
-  const last = s.bars.length - 1, ma = maAt(s.bars, last, 5), close = s.bars[last].c;
-  const buyers = consistentBuyers(s, last, 5);
+  const last = s.bars.length - 1, ma = maAt(s.bars, last, 5), close = s.bars[last].c, b = brokerOf(s);
   const pos = ma == null ? "" : close > ma ? `<strong style="color:var(--green)">di atas</strong>` : close < ma ? `<strong style="color:var(--red)">di bawah</strong>` : "sama dengan";
+  // consistentBuyers butuh 5 hari ber-data: hari sebelum b.from bernilai nol, jadi tidak ikut lolos
+  const buyers = b.flow ? consistentBuyers(b, b.to, 5) : [];
   return `<section class="card detail-section">
-      <div class="card-header"><h3>MA-5 dan Broker konsisten</h3><span class="badge badge-amber">Broker: data contoh</span></div>
+      <h3>MA-5 dan Broker konsisten</h3>
       <p class="tnum" style="font-size:12.5px;margin-top:10px;">${ma == null ? "Riwayat kurang dari 5 hari bursa." : `Close ${fmtNum(close)} ${pos} MA-5 ${fmtNum(Math.round(ma))}.`}</p>
-      <p style="font-size:12.5px;margin-top:8px;">Net buy di setiap 5 candle terakhir:
-        ${buyers.length ? `<span class="hit-list" style="display:inline-flex;">${buyers.map((c) => `<span class="badge badge-green">${c}</span>`).join("")}</span>` : `<span class="muted-note">tidak ada Broker.</span>`}</p>
+      ${b.flow ? `<p style="font-size:12.5px;margin-top:8px;">Net buy di setiap 5 hari bursa sampai ${fmtShort.format(s.bars[b.to].t)}:
+        ${buyers.length ? `<span class="hit-list" style="display:inline-flex;">${buyers.map((c) => `<span class="badge badge-green">${c}</span>`).join("")}</span>` : `<span class="muted-note">tidak ada Broker.</span>`}</p>` : brokerMsgHtml({ msg: b.msg })}
     </section>`;
 }
 
 function dominantHtml(s) {
-  const rows = dominantBrokers(s, s.bars.length - 1, DOMINANT_DAYS);
-  const days = Math.min(DOMINANT_DAYS, s.bars.length);
+  const b = brokerOf(s);
+  if (!b.flow) return `<section class="card detail-section"><h3>Broker dominan</h3>${brokerMsgHtml({ msg: b.msg })}</section>`;
+  const days = Math.min(DOMINANT_DAYS, b.to - b.from + 1);
+  const rows = dominantBrokers(b, b.to, days);
   return `<section class="card detail-section">
-      <div class="card-header"><h3>Broker dominan</h3><span class="badge badge-amber">Data contoh</span></div>
+      <h3>Broker dominan</h3>
       <div class="history-table" style="max-height:none;"><table>
         <thead><tr><th>Broker</th><th class="num">Hari net buy terbesar</th><th class="num">Porsi transaksi</th></tr></thead>
         <tbody>${rows.map((r) => `<tr><td><strong>${r.code}</strong></td><td class="num">${r.topDays} dari ${days}</td><td class="num">${fmtNum(r.share * 100, 1)}%</td></tr>`).join("")}</tbody>
       </table></div>
-      <p class="muted-note" style="margin-top:6px;">${days} hari bursa terakhir. Urut jumlah hari Broker menjadi net buyer terbesar, lalu porsi lembar beli + jualnya dari semua Broker tercatat.</p>
+      <p class="muted-note" style="margin-top:6px;">${days} hari bursa sampai ${fmtShort.format(s.bars[b.to].t)}, sumber Sectors. Urut jumlah hari Broker menjadi net buyer terbesar, lalu porsi lembar beli + jualnya dari semua Broker tercatat.</p>
     </section>`;
 }
 
@@ -683,6 +716,7 @@ function openDetail(ticker) {
   if (!findStock(ticker)) return;
   if (!state.detailTicker) detailOpener = document.activeElement;
   state.detailTicker = ticker;
+  loadBroker(findStock(ticker));
   renderDetail();
   document.getElementById("detailBackdrop").hidden = false;
   drawerEl.hidden = false;
@@ -727,6 +761,11 @@ drawerEl.addEventListener("click", (e) => {
   const h = e.target.closest("[data-history]");
   if (h) { state.historyDays = Number(h.dataset.history); detailBody.querySelector(".history-table").scrollTop = 0; renderDetail(); }
   if (e.target.closest("[data-detail-star]")) toggleWatchlist(state.detailTicker);
+  if (e.target.closest("[data-broker-retry]")) {
+    loadBroker(findStock(state.detailTicker));
+    renderDetail();
+    document.getElementById("detailClose").focus(); // tombol Coba lagi hilang saat memuat; fokus jangan jatuh ke body
+  }
 });
 drawerEl.addEventListener("change", (e) => {
   const r = e.target.closest("[data-range]");

@@ -7,7 +7,7 @@ const { extname, join } = require('node:path');
 
 const root = join(__dirname, 'public');
 const PUBLIC = new Set(['index.html', 'app.js', 'data.js', 'styles.css']); // sama dengan isi public/
-const API = new Set(['auth', 'chart', 'search']); // sama dengan endpoint di api/
+const API = new Set(['auth', 'broker', 'chart', 'search']); // sama dengan endpoint di api/
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 const port = Number(process.env.PORT) || 8080;
 
