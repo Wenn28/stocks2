@@ -1,61 +1,131 @@
-// Batch harian, dijalankan GitHub Actions setelah bursa tutup (.github/workflows/sync.yml):
-// ambil bar harian Emiten, jalankan Scanner, kirim Alert ke satu Grup Telegram (TELEGRAM_CHAT_ID).
-// Di luar Vercel supaya 45 Emiten x jeda antar-request tidak kena batas waktu fungsi.
-//   npm run sync                 data Yahoo; kirim bila TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID terisi, selain itu hanya dicetak
-//   npm run sync:mock            18 Emiten data contoh, hanya dicetak
-//   npm run sync:mock -- --send  data contoh dikirim ke grup (pesan diberi tanda DATA CONTOH)
-const { parseChart, buildStock, brokerSummary, IDX_UNIVERSE } = require('../public/data.js');
-const { redis, tg } = require('../api/_lib.js');
+// Batch malam, dijalankan GitHub Actions pukul 21.00 WIB (.github/workflows/sync.yml), ADR 0006:
+// 1. Broker seluruh BEI dari Sectors broker-activity (1 kredit per Broker per 14 hari) -> Redis broker:sym:<KODE>
+// 2. Harga harian 45 Emiten universe (1 kredit per Emiten per 90 hari) -> Redis daily:<KODE>
+// 3. Scanner aktif untuk seluruh BEI dengan Parameter Scanner bawaan -> Redis scan:latest
+// 4. Notifikasi ke Grup Telegram untuk Emiten yang lolos Akumulasi Pasif dan Beli Masif sekaligus.
+//   npm run sync    kirim bila TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID terisi, selain itu pesan hanya dicetak
+const { brokerCtx, computeHits, brokerSummary, IDX_UNIVERSE } = require('../public/data.js');
+const { redis, tg, sectors, dailyBars } = require('../api/_lib.js');
 
-const dayWib = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(t); // YYYY-MM-DD
+const KEEP_DAYS = 35; // hari bursa Broker yang disimpan: jendela Pasif (maks 15) + Baseline 20 Hari
+const FIRST_DAYS = 55; // run pertama: 56 hari kalender termasuk hari ini = 4 potongan 14 hari, sekitar 40 hari bursa
+const BAR_DAYS = 260; // bar harga universe yang disimpan, sekitar 1 tahun bursa
+const NOTIFY = ['akm_pasif', 'beli_masif']; // GLOSSARY Notifikasi: lolos keduanya sekaligus
+
+const DAY = 86_400_000;
+const iso = (t) => new Date(t).toISOString().slice(0, 10);
+const addDays = (d, n) => iso(Date.parse(d) + n * DAY);
+const dayWib = (t) => iso(t + 7 * 3_600_000);
+const minDay = (a, b) => (a < b ? a : b);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const num = (n, d = 0) => n.toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
 const compact = (n) => n.toLocaleString('id-ID', { notation: 'compact', maximumFractionDigits: 1 });
 
-// Bar harian 2 tahun dari Yahoo. Jawaban 403/429/5xx, timeout, atau jaringan putus dicoba ulang setelah 2, 4, 8 detik.
-async function fetchBars(ticker, wait = sleep, tries = 4) {
+// [a, b] per `span` hari kalender, menutup from..to.
+function windows(from, to, span) {
+  const out = [];
+  for (let a = from; a <= to; a = addDays(a, span)) out.push([a, minDay(addDays(a, span - 1), to)]);
+  return out;
+}
+
+// Sectors dengan coba ulang untuk 429, 5xx, dan jaringan; jawaban itu tidak memakan kredit.
+async function call(path, params, wait) {
   for (let k = 1; ; k++) {
-    let r = null;
     try {
-      r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${ticker}.JK?range=2y&interval=1d`, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(15_000),
-      });
-    } catch {}
-    if (r?.ok) return parseChart(ticker, await r.json());
-    const retry = !r || r.status === 403 || r.status === 429 || r.status >= 500;
-    if (!retry || k >= tries) throw new Error(`${ticker}: ${r ? `HTTP ${r.status}` : 'tidak ada jawaban'}`);
-    await wait(2000 * 2 ** (k - 1));
+      return await sectors(path, params);
+    } catch (e) {
+      if (k >= 4 || !/HTTP (429|5\d\d)|abort|timeout|fetch failed/i.test(e.message)) throw e;
+      await wait(2000 * 2 ** (k - 1));
+    }
   }
 }
 
-// Data contoh: 120 hari kalender sampai hari ini, acak tapi tetap per kode. Tiga Emiten pertama diberi
-// volume 6x di hari terakhir supaya Lonjakan Volume ikut teruji.
-const MOCK_TICKERS = ['BBCA', 'BBRI', 'BMRI', 'TLKM', 'ASII', 'BREN', 'GOTO', 'ANTM', 'ADRO', 'PGAS', 'UNVR', 'ICBP', 'KLBF', 'MDKA', 'BBNI', 'AMRT', 'INCO', 'PTBA'];
-function mockChart(ticker, k, now = Date.now()) {
-  let x = [...ticker].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
-  const rnd = () => (x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 2 ** 32;
-  let c = Math.round(500 + rnd() * 9000);
-  const bars = [];
-  for (let d = 119; d >= 0; d--) {
-    const o = c;
-    c = Math.max(50, Math.round(c * (1 + (rnd() - 0.48) * 0.04)));
-    const v = Math.round((5e6 + rnd() * 2e7) * (d === 0 && k < 3 ? 6 : 1));
-    bars.push({ t: now - d * 86_400_000, o, h: Math.round(Math.max(o, c) * (1 + rnd() * 0.01)), l: Math.round(Math.min(o, c) * (1 - rnd() * 0.01)), c, v });
-  }
-  return { meta: { shortName: ticker, regularMarketTime: Math.floor(now / 1000) }, bars };
+// fn untuk setiap item, maksimal n berjalan bersamaan.
+async function pool(items, n, fn) {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: n }, async () => {
+    while (queue.length) await fn(queue.shift());
+  }));
 }
 
-// Teks Alert, dipecah per 4096 karakter (batas Telegram) supaya tidak ada Emiten yang terpotong.
-function buildAlerts(rows, dateLabel, sample) {
-  const head = `${sample ? 'DATA CONTOH. ' : ''}SahamPulse: Alert ${dateLabel}`;
+// Redis per kelompok kecil: batas ukuran request Upstash.
+async function getMany(keys) {
+  const out = [];
+  for (let i = 0; i < keys.length; i += 50) out.push(...(await redis(...keys.slice(i, i + 50).map((k) => ['GET', k]))));
+  return out.map((v) => (v ? JSON.parse(v) : null));
+}
+async function setMany(pairs) {
+  let batch = [], size = 0;
+  for (const [k, v] of pairs) {
+    if (size + v.length > 800_000 && batch.length) { await redis(...batch); batch = []; size = 0; }
+    batch.push(['SET', k, v]);
+    size += v.length;
+  }
+  if (batch.length) await redis(...batch);
+}
+
+// Broker seluruh BEI from..to -> { date: { KODE_EMITEN: { date, f, b } } }.
+// Hari yang data asingnya belum dirilis Sectors (tidak ada satu pun kolom f_* terisi) diberi f = null.
+async function fetchBrokerDays(codes, from, to, wait) {
+  const acc = {}, released = new Set();
+  const jobs = codes.flatMap((code) => windows(from, to, 14).map(([a, b]) => [code, a, b]));
+  await pool(jobs, 4, async ([code, a, b]) => {
+    const r = await call(`/v2/broker-activity/${code}/`, { start: a, end: b }, wait);
+    for (const { date, summary } of r.data) {
+      for (const x of summary) {
+        const sym = x.symbol.replace(/\.JK$/i, '');
+        const day = ((acc[date] ??= {})[sym] ??= { date, f: 0, b: {} });
+        day.b[code] = [x.nlot, x.nval, x.blot + x.slot, x.bval + x.sval];
+        if (x.f_blot != null || x.f_slot != null) {
+          released.add(date);
+          day.f += (x.f_blot ?? 0) - (x.f_slot ?? 0);
+        }
+      }
+    }
+  });
+  for (const date in acc) if (!released.has(date)) for (const s in acc[date]) acc[date][s].f = null;
+  return { acc, released };
+}
+
+// Nama Emiten dari daftar perusahaan Sectors (1 kredit per 200), disimpan 30 hari.
+async function refreshNames(wait) {
+  const names = [];
+  for (let offset = 0; offset < 2000; offset += 200) {
+    const r = await call('/v2/companies/', { limit: 200, offset }, wait);
+    const list = r.results ?? r.data ?? r;
+    for (const c of list) names.push(c.symbol.replace(/\.JK$/i, ''), c.company_name);
+    if (list.length < 200 || r.pagination?.has_next === false) break;
+  }
+  if (names.length) await redis(['HSET', 'names', ...names], ['EXPIRE', 'names', 30 * 86400]);
+}
+
+// Harga harian 45 Emiten universe sampai `today`: lanjut dari bar terakhir yang tersimpan, run pertama 1 tahun.
+async function syncDaily(today, wait, failed) {
+  const stored = await getMany(IDX_UNIVERSE.map((m) => `daily:${m.ticker}`));
+  const out = {};
+  await pool(IDX_UNIVERSE.map((m, k) => [m.ticker, stored[k] || []]), 4, async ([t, bars]) => {
+    const from = bars.length ? addDays(iso(bars.at(-1).t), 1) : addDays(today, -365);
+    try {
+      for (const [a, b] of windows(from, today, 90)) bars.push(...dailyBars(await call(`/v2/daily/${t}/`, { start: a, end: b }, wait)));
+    } catch (e) {
+      failed.push(`${t}: ${e.message}`);
+    }
+    out[t] = bars.filter((x, i) => i === 0 || x.t > bars[i - 1].t).slice(-BAR_DAYS); // urut naik, tanpa tanggal ganda
+  });
+  await setMany(Object.entries(out).map(([t, bars]) => [`daily:${t}`, JSON.stringify(bars)]));
+  return out;
+}
+
+// Teks Notifikasi, dipecah per 4096 karakter (batas Telegram) supaya tidak ada Emiten yang terpotong.
+function buildAlerts(rows, dateLabel) {
+  const head = `SahamPulse: ${dateLabel}`;
   const msgs = [];
   let cur = head;
   for (const r of rows) {
     const block = `\n\n${r.ticker} Rp${num(r.close)} (${r.chgPct >= 0 ? '+' : ''}${num(r.chgPct, 2)}%)`
       + `\nH ${num(r.high)} · L ${num(r.low)} · Vol ${compact(r.volume / 100)} lot · Nilai Rp${compact(r.value)}`
       + `\nLolos: ${r.hits.map((h) => h.name).join(', ')}`
-      + (r.topBuy.length ? `\nTop net buy Broker (data contoh): ${r.topBuy.join(', ')}` : '');
+      + (r.topBuy.length ? `\nTop net buy Broker: ${r.topBuy.join(', ')}` : '');
     if (cur.length + block.length > 4096) {
       msgs.push(cur);
       cur = `${head} (lanjutan)`;
@@ -66,45 +136,87 @@ function buildAlerts(rows, dateLabel, sample) {
   return msgs;
 }
 
-async function run({ mock = false, sendMock = false, wait = sleep, log = console.log, now = Date.now() } = {}) {
-  const tickers = mock ? MOCK_TICKERS : IDX_UNIVERSE.map((m) => m.ticker);
-  const today = dayWib(now), rows = [], failed = [];
-  for (const [k, t] of tickers.entries()) {
+async function run({ wait = sleep, log = console.log, now = Date.now() } = {}) {
+  const today = dayWib(now), failed = [];
+  const [datesRaw, symsRaw, codesRaw, hasNames] = await redis(['GET', 'broker:dates'], ['GET', 'broker:symbols'], ['GET', 'brokers'], ['EXISTS', 'names']);
+  const dates = JSON.parse(datesRaw || '[]'), symbols = JSON.parse(symsRaw || '[]');
+  let codes = JSON.parse(codesRaw || 'null');
+  if (!codes) {
+    codes = (await call('/v2/brokers/', {}, wait)).map((b) => b.code);
+    await redis(['SET', 'brokers', JSON.stringify(codes), 'EX', 30 * 86400]);
+  }
+  if (!hasNames) await refreshNames(wait).catch((e) => failed.push(`nama Emiten: ${e.message}`));
+
+  // 1. Broker. Hari terakhir yang tersimpan diambil ulang: data asingnya bisa belum dirilis saat run sebelumnya.
+  const { acc, released } = await fetchBrokerDays(codes, dates.length ? dates.at(-1) : addDays(today, -FIRST_DAYS), today, wait);
+  const newDates = Object.keys(acc).sort();
+  const allDates = [...new Set([...dates, ...newDates])].sort().slice(-KEEP_DAYS);
+  const allSyms = [...new Set([...symbols, ...newDates.flatMap((d) => Object.keys(acc[d]))])].sort();
+  const old = await getMany(allSyms.map((s) => `broker:sym:${s}`));
+  const blobs = {};
+  allSyms.forEach((s, k) => {
+    const byDate = new Map((old[k] || []).map((d) => [d.date, d]));
+    for (const d of newDates) byDate.set(d, acc[d][s] ?? { date: d, f: released.has(d) ? 0 : null, b: {} });
+    // setiap Emiten memuat semua hari bursa, hari tanpa transaksi kosong, supaya indeks hari sama untuk semua
+    const days = allDates.map((d) => byDate.get(d) ?? { date: d, f: 0, b: {} });
+    if (days.some((d) => Object.keys(d.b).length)) blobs[s] = days;
+  });
+  const keep = Object.keys(blobs);
+  await setMany(keep.map((s) => [`broker:sym:${s}`, JSON.stringify(blobs[s])]));
+  const gone = allSyms.filter((s) => !blobs[s]);
+  if (gone.length) await redis(['DEL', ...gone.map((s) => `broker:sym:${s}`)]);
+  await redis(['SET', 'broker:dates', JSON.stringify(allDates)], ['SET', 'broker:symbols', JSON.stringify(keep)]);
+
+  // 2. Harga universe
+  const daily = await syncDaily(today, wait, failed);
+
+  // 3. Scanner seluruh BEI, hanya Emiten yang ditransaksikan di hari bursa terakhir
+  const last = allDates.at(-1), rows = [];
+  const flat = last ? await redis(['HGETALL', 'names']) : [[]];
+  const names = Object.fromEntries((flat[0] || []).flatMap((v, i, a) => (i % 2 ? [] : [[v, a[i + 1]]])));
+  for (const s of keep) {
+    const days = blobs[s], i = days.length - 1;
+    if (days[i].date !== last || !Object.keys(days[i].b).length) continue;
+    const ctx = brokerCtx(days), hits = computeHits(ctx);
+    if (!hits.length) continue;
+    const b = ctx.bars[i];
+    rows.push({
+      ticker: s, name: names[s] || s, avgPrice: Math.round(b.c), volume: b.v, value: b.value, asingNet: ctx.flow.asing[i], hits,
+      topBuy: brokerSummary(ctx, i, i).buy.slice(0, 3).map((x) => x.code),
+    });
+  }
+  if (last) await redis(['SET', 'scan:latest', JSON.stringify({ date: last, rows })]);
+  const result = { brokerDates: newDates.length, emiten: keep.length, scanRows: rows.length, failed, notified: 0, messages: 0 };
+
+  // 4. Notifikasi
+  const cands = rows.filter((r) => NOTIFY.every((id) => r.hits.some((h) => h.id === id)));
+  if (!cands.length) return result;
+  const send = !!(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
+  let fresh = cands, keys = [];
+  if (send) {
+    // Anti-spam: satu Emiten sekali per hari bursa. SET NX tanpa "OK" = sudah terkirim.
+    const res = await redis(...cands.map((r) => ['SET', `alert:${last}:${r.ticker}`, '1', 'NX', 'EX', 172800]));
+    fresh = cands.filter((_, k) => res[k] === 'OK');
+    keys = fresh.map((r) => `alert:${last}:${r.ticker}`);
+  }
+  const msgRows = [];
+  for (const r of fresh) {
     try {
-      if (!mock && k) await wait(1000 + Math.random() * 1500); // jeda acak 1 sampai 2,5 detik antar-request
-      const c = mock ? mockChart(t, k, now) : await fetchBars(t, wait);
-      if (dayWib(c.bars.at(-1).t) !== today) continue; // hari libur bursa: tidak ada bar hari ini
-      const s = buildStock({ ticker: t }, c), last = s.bars.length - 1;
-      // Scanner berbasis data contoh (asing, broker) hanya ikut di mode contoh: datanya bukan data asli
-      const hits = s.hits.filter((h) => mock || !h.sample);
-      if (!hits.length) continue;
-      const b = s.bars[last];
-      rows.push({ ticker: t, close: s.price, chgPct: s.chgPct, high: b.h, low: b.l, volume: b.v, value: s.value, hits,
-        topBuy: brokerSummary(s, last, last).buy.slice(0, 3).map((x) => x.code) });
+      // harga dari simpanan universe, Emiten lain diambil 1 kredit
+      const bars = daily[r.ticker] || dailyBars(await call(`/v2/daily/${r.ticker}/`, { start: addDays(last, -10), end: last }, wait));
+      const k = bars.findIndex((x) => iso(x.t) === last), bar = bars[k], prev = bars[k - 1];
+      if (!bar) throw new Error('harga hari itu belum ada');
+      msgRows.push({ ...r, close: bar.c, chgPct: prev ? ((bar.c - prev.c) / prev.c) * 100 : 0, high: bar.h, low: bar.l, volume: bar.v, value: bar.c * bar.v });
     } catch (e) {
-      failed.push(t);
-      log(`gagal: ${e.message}`);
+      failed.push(`${r.ticker}: ${e.message}`);
+      msgRows.push({ ...r, close: r.avgPrice, chgPct: 0, high: r.avgPrice, low: r.avgPrice }); // tetap dikabarkan dengan Harga Rata-rata Transaksi
     }
   }
-  const result = { total: tickers.length, failed, alerts: 0, messages: 0 };
-  if (!rows.length) return result;
-
-  const send = !!(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) && (!mock || sendMock);
-  let fresh = rows, keys = [];
-  if (send) {
-    // Anti-spam: satu Emiten + Scanner sekali per hari. SET NX tanpa "OK" = sudah terkirim hari ini.
-    const pairs = rows.flatMap((r) => r.hits.map((h) => [r, h, `alert:${mock ? 'contoh:' : ''}${today}:${r.ticker}:${h.id}`]));
-    const res = await redis(...pairs.map(([, , key]) => ['SET', key, '1', 'NX', 'EX', 172800]));
-    const isNew = pairs.filter((_, i) => res[i] === 'OK');
-    keys = isNew.map(([, , key]) => key);
-    fresh = rows.map((r) => ({ ...r, hits: r.hits.filter((h) => isNew.some(([r2, h2]) => r2 === r && h2 === h)) })).filter((r) => r.hits.length);
-  }
-  if (!fresh.length) return result;
-
-  const dateLabel = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }).format(now);
-  const msgs = buildAlerts(fresh, dateLabel, mock);
+  if (!msgRows.length) return result;
+  const dateLabel = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }).format(Date.parse(`${last}T02:00:00Z`));
+  const msgs = buildAlerts(msgRows, dateLabel);
   if (!send) {
-    log(mock && !sendMock ? 'Mode contoh: pesan hanya dicetak.' : 'TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum diisi: pesan hanya dicetak.');
+    log('TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum diisi: pesan hanya dicetak.');
     msgs.forEach((m) => log(`\n${m}`));
   } else {
     for (const text of msgs) {
@@ -115,14 +227,14 @@ async function run({ mock = false, sendMock = false, wait = sleep, log = console
       }
     }
   }
-  return { ...result, alerts: fresh.reduce((n, r) => n + r.hits.length, 0), messages: send ? msgs.length : 0 };
+  return { ...result, notified: msgRows.length, messages: send ? msgs.length : 0 };
 }
 
 if (require.main === module) {
-  run({ mock: process.argv.includes('--mock'), sendMock: process.argv.includes('--send') })
+  run()
     .then((r) => {
       console.log(JSON.stringify(r));
-      if (r.failed.length === r.total) process.exitCode = 1;
+      if (r.failed.length) console.error(r.failed.join('\n'));
     })
     .catch((e) => {
       console.error(e.message);
@@ -130,4 +242,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, buildAlerts, fetchBars, mockChart };
+module.exports = { run, buildAlerts };

@@ -1,14 +1,14 @@
-name: Sync dan Alert Telegram
+name: Batch malam Sectors dan Notifikasi Telegram
 
 on:
   schedule:
-    - cron: "30 9 * * 1-5" # 16.30 WIB, Senin sampai Jumat, setelah bursa tutup. Jadwal GitHub bisa terlambat beberapa menit.
+    - cron: "0 14 * * 1-5" # 21.00 WIB, Senin sampai Jumat, setelah data Broker Sectors tersedia (ADR 0006). Jadwal GitHub bisa terlambat beberapa menit.
   workflow_dispatch: # tombol "Run workflow" di tab Actions
 
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,6 +16,7 @@ jobs:
           node-version: 22
       - run: npm run sync
         env:
+          SECTORS_API_KEY: ${{ secrets.SECTORS_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}

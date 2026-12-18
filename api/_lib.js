@@ -55,7 +55,7 @@ async function tg(method, payload) {
 }
 
 // API Sectors v2 (paket Insider, 5.000 kredit/bulan): sectors('/v2/broker-summary/BBCA/', { start, end }) -> JSON.
-// Tiap jawaban 2xx dan 404 memakan 1 kredit, jadi panggil dari batch harian, bukan dari refresh halaman.
+// Tiap jawaban 2xx dan 404 memakan 1 kredit, jadi panggil dari batch malam, bukan dari refresh halaman.
 async function sectors(path, params = {}) {
   const key = process.env.SECTORS_API_KEY;
   if (!key) throw new Error('SECTORS_API_KEY belum dipasang');
@@ -66,6 +66,14 @@ async function sectors(path, params = {}) {
   if (!r.ok) throw new Error(`Sectors ${path}: HTTP ${r.status}`);
   return r.json();
 }
+
+// Baris /v2/daily Sectors -> bar { t, o, h, l, c, v }. t = 09.00 WIB tanggal itu (sama dengan bar harian Yahoo).
+// open/high/low bisa null di Sectors: diisi close.
+const dailyBars = (rows) => rows.filter((r) => r.close != null).map((r) => ({
+  t: Date.parse(`${r.date}T02:00:00Z`), o: r.open ?? r.close, h: r.high ?? r.close, l: r.low ?? r.close, c: r.close, v: r.volume ?? 0,
+}));
+
+const TICKER = /^[A-Z0-9]{2,8}$/; // kode Emiten BEI tanpa .JK
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(data));
@@ -85,4 +93,4 @@ async function readJson(req) {
   return s ? JSON.parse(s) : {};
 }
 
-module.exports = { pinOk, makeToken, authed, redis, tg, sectors, json, readJson };
+module.exports = { pinOk, makeToken, authed, redis, tg, sectors, dailyBars, TICKER, json, readJson };
