@@ -144,15 +144,15 @@ const bandarText = (x) => `Broker ${x.code}, net ${x.lots < 0 ? 'jual' : 'beli'}
 function buildAlerts(rows, dateLabel) {
   const head = `SahamPulse: ${dateLabel}`;
   const msgs = [];
-  let cur = `${head}\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari\n🎯 Bandar 1 = Broker dengan barang terbanyak, ${rows[0].bandar.hari} hari bursa\n🏢 Bandar 2 = Broker milik grup emiten itu sendiri`;
+  let cur = `${head}\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari\n🎯 Bandar 1 = Broker dengan barang terbanyak\n🏢 Bandar 2 = Broker milik grup emiten itu sendiri`;
   for (const r of rows) {
     const block = `\n\n#${r.ticker} · Rp${num(r.close)}` + (r.sector ? `\n${r.sector}` : '')
       + LABELS.map(([id, label]) => {
         const h = r.hits.find((x) => x.id === id);
         return h?.broker ? `\n${label}: Broker ${h.broker}${h.avgPrice ? `, avg Rp${num(Math.round(h.avgPrice))}` : ''}` : '';
       }).join('')
-      + `\n🎯 Bandar 1: ${bandarText(r.bandar.satu)}`
-      + (r.bandar.dua ? `\n🏢 Bandar 2: ${bandarText(r.bandar.dua)}` : '');
+      + `\n🎯 Bandar 1 (${r.bandar.hari} hari terakhir): ${bandarText(r.bandar.satu)}`
+      + (r.bandar.dua ? `\n🏢 Bandar 2 (${r.bandar.hari} hari terakhir): ${bandarText(r.bandar.dua)}` : '');
     if (cur.length + block.length > 4096) {
       msgs.push(cur);
       cur = `${head} (lanjutan)`;

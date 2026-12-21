@@ -219,9 +219,9 @@ process.env.ADMIN_PIN = '482913';
 // Notifikasi: Broker Akumulasi Pasif lalu Broker Beli Masif, dipecah di batas 4096 karakter Telegram tanpa memotong Emiten
 const row = { ticker: 'BBCA', bandar: { hari: 35, satu: { code: 'AK', lots: 1_234_500, avg: 9640.4 }, dua: { code: 'SQ', lots: -20_000, avg: 9800 } }, sector: 'Financials', close: 9875, hits: [{ id: 'akm_pasif', broker: 'AK', avgPrice: 9640.4 }, { id: 'dis_pasif', broker: 'YP' }, { id: 'beli_masif', broker: 'ZP', avgPrice: 9810 }] };
 const [one] = buildAlerts([row], 'Jumat, 11 Des 2026');
-assert.strictEqual(one, 'SahamPulse: Jumat, 11 Des 2026\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari\n🎯 Bandar 1 = Broker dengan barang terbanyak, 35 hari bursa\n🏢 Bandar 2 = Broker milik grup emiten itu sendiri\n\n#BBCA · Rp9.875\nFinancials\n🟢 Pasif: Broker AK, avg Rp9.640\n🔴 Masif: Broker ZP, avg Rp9.810\n🎯 Bandar 1: Broker AK, net beli 12.345 lot, avg Rp9.640\n🏢 Bandar 2: Broker SQ, net jual 200 lot, avg Rp9.800');
+assert.strictEqual(one, 'SahamPulse: Jumat, 11 Des 2026\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari\n🎯 Bandar 1 = Broker dengan barang terbanyak\n🏢 Bandar 2 = Broker milik grup emiten itu sendiri\n\n#BBCA · Rp9.875\nFinancials\n🟢 Pasif: Broker AK, avg Rp9.640\n🔴 Masif: Broker ZP, avg Rp9.810\n🎯 Bandar 1 (35 hari terakhir): Broker AK, net beli 12.345 lot, avg Rp9.640\n🏢 Bandar 2 (35 hari terakhir): Broker SQ, net jual 200 lot, avg Rp9.800');
 const same = { ...row, bandar: { ...row.bandar, dua: undefined }, sector: undefined, hits: [{ id: 'akm_pasif', broker: 'AK', avgPrice: 100 }, { id: 'beli_masif', broker: 'AK', avgPrice: 100 }] };
-assert.strictEqual(buildAlerts([same], 'x')[0], 'SahamPulse: x\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari\n🎯 Bandar 1 = Broker dengan barang terbanyak, 35 hari bursa\n🏢 Bandar 2 = Broker milik grup emiten itu sendiri\n\n#BBCA · Rp9.875\n🟢 Pasif: Broker AK, avg Rp100\n🔴 Masif: Broker AK, avg Rp100\n🎯 Bandar 1: Broker AK, net beli 12.345 lot, avg Rp9.640', 'tanpa sektor dan Broker grup: barisnya dilewati');
+assert.strictEqual(buildAlerts([same], 'x')[0], 'SahamPulse: x\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari\n🎯 Bandar 1 = Broker dengan barang terbanyak\n🏢 Bandar 2 = Broker milik grup emiten itu sendiri\n\n#BBCA · Rp9.875\n🟢 Pasif: Broker AK, avg Rp100\n🔴 Masif: Broker AK, avg Rp100\n🎯 Bandar 1 (35 hari terakhir): Broker AK, net beli 12.345 lot, avg Rp9.640', 'tanpa sektor dan Broker grup: barisnya dilewati');
 // Bandar 1 dari total semua hari (AK 10 + 1 lot), bukan pembeli terbesar hari terakhir (YP 5 lot)
 const bd = bandarOf('BBCA', [{ date: '2026-12-17', f: 0, b: { AK: [10, 1e5, 10, 1e5], SQ: [-10, -1e5, 10, 1e5] } }, { date: '2026-12-18', f: 0, b: { AK: [1, 1e4, 1, 1e4], YP: [5, 5e4, 5, 5e4], SQ: [-6, -6e4, 6, 6e4] } }]);
 assert.deepStrictEqual([bd.hari, bd.satu.code, bd.satu.lots, bd.dua.code, bd.dua.lots], [2, 'AK', 1100, 'SQ', -1600]);
@@ -310,7 +310,7 @@ assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten te
   assert.strictEqual(hits.filter((p) => p.startsWith('/v2/broker-activity/')).length, 1 + 8, 'cek rilis + 2 Broker x 4 potongan 14 hari');
   assert.ok(first.notified === 1 && first.messages === 1 && sent.length === 1);
   assert.strictEqual(sent[0].chat_id, '-100123');
-  assert.match(sent[0].text, /\n\n#XYZ · Rp102\nEnergy\n🟢 Pasif: Broker AA, avg Rp100\n🔴 Masif: Broker AA, avg Rp100\n🎯 Bandar 1: Broker AA, net beli 3\.500\.000 lot, avg Rp100$/);
+  assert.match(sent[0].text, /\n\n#XYZ · Rp102\nEnergy\n🟢 Pasif: Broker AA, avg Rp100\n🔴 Masif: Broker AA, avg Rp100\n🎯 Bandar 1 \(35 hari terakhir\): Broker AA, net beli 3\.500\.000 lot, avg Rp100$/);
   const days = JSON.parse(db.get('broker:sym:XYZ'));
   assert.strictEqual(days.length, 35, 'disimpan 35 hari bursa');
   assert.deepStrictEqual([days.at(-1).f, days.at(-2).f], [null, 2], 'asing hari terakhir belum dirilis; AA dan BB masing-masing f_blot 1');
