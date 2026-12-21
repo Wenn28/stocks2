@@ -5,7 +5,7 @@
 // 3. Scanner aktif untuk seluruh BEI dengan Parameter Scanner bawaan -> Redis scan:latest
 // 4. Notifikasi ke Grup Telegram untuk Emiten yang lolos Akumulasi Pasif dan Beli Masif sekaligus.
 //   npm run sync    kirim bila TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID terisi, selain itu pesan hanya dicetak
-const { brokerCtx, computeHits, brokerSummary, IDX_UNIVERSE } = require('../public/data.js');
+const { brokerCtx, computeHits, brokerSummary, dominantBrokers, IDX_UNIVERSE } = require('../public/data.js');
 const { redis, tg, sectors, dailyBars } = require('../api/_lib.js');
 
 const KEEP_DAYS = 35; // hari bursa Broker yang disimpan: jendela Pasif (maks 15) + Baseline 20 Hari
@@ -125,6 +125,8 @@ async function syncDaily(today, wait, failed) {
   return out;
 }
 
+const DOMINANT_DAYS = 30; // sama dengan drawer Detail Emiten
+const BANDAR_DAYS = 15; // Broker Dominan di sedikitnya separuh periode = diduga bandar
 const LABELS = [['akm_pasif', '🟢 Pasif'], ['beli_masif', '🔴 Masif']]; // label mengikuti Scanner yang meloloskan Broker itu
 
 // Teks Notifikasi, dipecah per 4096 karakter (batas Telegram) supaya tidak ada Emiten yang terpotong.
@@ -137,7 +139,10 @@ function buildAlerts(rows, dateLabel) {
       + LABELS.map(([id, label]) => {
         const h = r.hits.find((x) => x.id === id);
         return h?.broker ? `\n${label}: Broker ${h.broker}${h.avgPrice ? `, avg Rp${num(Math.round(h.avgPrice))}` : ''}` : '';
-      }).join('');
+      }).join('')
+      + (r.dominant.topDays >= BANDAR_DAYS
+        ? `\n🎯 Diduga bandar: Broker ${r.dominant.code}, pembeli terbesar ${r.dominant.topDays} dari ${DOMINANT_DAYS} hari`
+        : `\n⚪ Bandar belum jelas: paling sering Broker ${r.dominant.code}, ${r.dominant.topDays} dari ${DOMINANT_DAYS} hari`);
     if (cur.length + block.length > 4096) {
       msgs.push(cur);
       cur = `${head} (lanjutan)`;
@@ -268,6 +273,8 @@ async function batch(today, wait, log) {
   }
   const msgRows = [];
   for (const r of fresh) {
+    const ctx = brokerCtx(blobs[r.ticker]);
+    r.dominant = dominantBrokers(ctx, ctx.bars.length - 1, DOMINANT_DAYS)[0];
     try {
       // harga dari simpanan universe, Emiten lain diambil 1 kredit
       const bars = daily[r.ticker] || dailyBars(await call(`/v2/daily/${r.ticker}/`, { start: addDays(last, -10), end: last }, wait));
