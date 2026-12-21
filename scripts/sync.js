@@ -1,4 +1,5 @@
-// Batch malam, dijalankan GitHub Actions pukul 21.00 WIB (.github/workflows/sync.yml), ADR 0006:
+// Batch malam di GitHub Actions (.github/workflows/sync.yml), dipicu cron-job.org pukul 18.30 WIB, ADR 0006:
+// 0. Menunggu Sectors merilis data hari itu, dicek tiap 30 menit sampai 23.00 WIB (1 kredit per cek)
 // 1. Broker seluruh BEI dari Sectors broker-activity (1 kredit per Broker per 14 hari) -> Redis broker:sym:<KODE>
 // 2. Harga harian 45 Emiten universe (1 kredit per Emiten per 90 hari) -> Redis daily:<KODE>
 // 3. Scanner aktif untuk seluruh BEI dengan Parameter Scanner bawaan -> Redis scan:latest
@@ -11,6 +12,9 @@ const KEEP_DAYS = 35; // hari bursa Broker yang disimpan: jendela Pasif (maks 15
 const FIRST_DAYS = 55; // run pertama: 56 hari kalender termasuk hari ini = 4 potongan 14 hari, sekitar 40 hari bursa
 const BAR_DAYS = 260; // bar harga universe yang disimpan, sekitar 1 tahun bursa
 const NOTIFY = ['akm_pasif', 'beli_masif']; // GLOSSARY Notifikasi: lolos keduanya sekaligus
+
+const POLL = 30 * 60_000; // jarak cek rilis data Sectors
+const PROBE = { broker: 'YP', emiten: 'BBCA' }; // hampir pasti bertransaksi setiap hari bursa
 
 const DAY = 86_400_000;
 const iso = (t) => new Date(t).toISOString().slice(0, 10);
@@ -153,12 +157,52 @@ async function marketOpen(today) {
   }
 }
 
+// Menunggu data Broker lalu harga hari itu rilis. Harga ikut ditunggu karena drawer hanya menampilkan
+// hari Broker yang punya bar harga. Run yang mulai setelah batas waktu mengecek sekali saja.
+async function waitForData(today, now, wait, log) {
+  const has = async (path, rowsOf) => {
+    try {
+      return rowsOf(await call(path, { start: today, end: today }, wait)).some((x) => x.date === today);
+    } catch (e) {
+      if (/HTTP 404/.test(e.message)) return false;
+      throw e;
+    }
+  };
+  const until = Date.parse(`${today}T16:05:00Z`); // 23.00 WIB, dengan 5 menit kelonggaran untuk waktu mulai run
+  let broker = false;
+  for (let t = now; ; t += POLL) {
+    const at = new Date(t + 7 * 3_600_000).toISOString().slice(11, 16);
+    broker ||= await has(`/v2/broker-activity/${PROBE.broker}/`, (r) => r.data.filter((d) => d.summary.length));
+    if (broker && (await has(`/v2/daily/${PROBE.emiten}/`, (r) => r.filter((d) => d.close != null)))) return log(`${at} WIB: data ${today} sudah rilis.`);
+    log(`${at} WIB: ${broker ? 'harga' : 'data Broker'} ${today} belum rilis.`);
+    if (t + POLL > until) break;
+    await wait(POLL);
+  }
+  if (!broker) throw new Error(`Sectors belum merilis data Broker ${today}, batch berhenti.`);
+  log('Batch lanjut tanpa harga hari ini.');
+}
+
 async function run({ wait = sleep, log = console.log, now = Date.now() } = {}) {
-  const today = dayWib(now), failed = [];
+  // Sebelum 16.00 WIB dihitung hari sebelumnya: jadwal GitHub bisa terlambat sampai lewat tengah malam.
+  const today = dayWib(now - 16 * 3_600_000);
+  const skip = { skipped: true, brokerDates: 0, emiten: 0, scanRows: 0, failed: [], notified: 0, messages: 0 };
+  const [done] = await redis(['GET', 'sync:done']);
+  if (done === today) {
+    log(`${today}: batch sudah selesai, dilewati tanpa memakai kredit.`);
+    return skip;
+  }
   if (!(await marketOpen(today))) {
     log(`${today}: bursa libur, batch dilewati tanpa memakai kredit.`);
-    return { skipped: true, brokerDates: 0, emiten: 0, scanRows: 0, failed, notified: 0, messages: 0 };
+    return skip;
   }
+  await waitForData(today, now, wait, log);
+  const result = await batch(today, wait, log);
+  await redis(['SET', 'sync:done', today]); // hanya bila berhasil, supaya run berikutnya mengulang batch yang gagal
+  return result;
+}
+
+async function batch(today, wait, log) {
+  const failed = [];
   const [datesRaw, symsRaw, codesRaw, hasNames] = await redis(['GET', 'broker:dates'], ['GET', 'broker:symbols'], ['GET', 'brokers'], ['EXISTS', 'sectors']);
   const dates = JSON.parse(datesRaw || '[]'), symbols = JSON.parse(symsRaw || '[]');
   let codes = JSON.parse(codesRaw || 'null');

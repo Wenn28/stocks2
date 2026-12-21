@@ -241,9 +241,12 @@ assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten te
   // Sectors tiruan: AA beli 5 lot XYZ dari BB @100 setiap hari; data asing hari terakhir belum dirilis
   const LAST = '2026-12-18';
   const range = (a, b) => { const out = []; for (let d = a; d <= b; d = new Date(Date.parse(d) + 86_400_000).toISOString().slice(0, 10)) out.push(d); return out; };
+  const late = { broker: 0, price: 0 }; // berapa kali cek rilis dijawab "belum ada"
   const fakeSectors = (u) => {
     const p = u.pathname, q = u.searchParams;
     hits.push(p);
+    if (p === '/v2/broker-activity/YP/' && late.broker-- > 0) return { data: [] };
+    if (p === '/v2/daily/BBCA/') return late.price-- > 0 ? null : [{ date: LAST, open: 1, high: 1, low: 1, close: 1, volume: 1 }];
     if (p === '/v2/brokers/') return [{ code: 'AA' }, { code: 'BB' }];
     if (p === '/v2/companies/') return { results: [{ symbol: 'XYZ.JK', company_name: 'PT XYZ Tbk', query_values: { sector: 'Energy', sub_sector: 'Coal' } }], pagination: { has_next: false } };
     const ba = /^\/v2\/broker-activity\/(\w+)\/$/.exec(p);
@@ -295,7 +298,7 @@ assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten te
   const quiet = { log: () => {}, wait: async () => {}, now: Date.parse(`${LAST}T14:00:00Z`) };
   const first = await sync(quiet);
   assert.deepStrictEqual(first.failed, []);
-  assert.strictEqual(hits.filter((p) => p.startsWith('/v2/broker-activity/')).length, 8, '2 Broker x 4 potongan 14 hari');
+  assert.strictEqual(hits.filter((p) => p.startsWith('/v2/broker-activity/')).length, 1 + 8, 'cek rilis + 2 Broker x 4 potongan 14 hari');
   assert.ok(first.notified === 1 && first.messages === 1 && sent.length === 1);
   assert.strictEqual(sent[0].chat_id, '-100123');
   assert.match(sent[0].text, /^SahamPulse: .*\n\n#XYZ\n#Energy\n#Rp102\nAkumulasi 🔴Masif 🟢Pasif\n#diakumulasi dengan Top 1 broker : AA \(Rp100\)$/);
@@ -306,10 +309,16 @@ assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten te
   assert.strictEqual(scan.date, LAST);
   assert.deepStrictEqual(scan.rows.map((r) => [r.ticker, r.name, r.avgPrice, r.asingNet]), [['XYZ', 'PT XYZ Tbk', 100, null]]);
 
-  // Run kedua di hari yang sama: hanya hari terakhir diambil ulang, tanpa kirim ulang (anti-spam)
+  // Batch hari itu sudah selesai: run cadangan berhenti tanpa kredit, termasuk yang terlambat lewat tengah malam
   hits.length = 0;
+  assert.strictEqual((await sync(quiet)).skipped, true);
+  assert.strictEqual((await sync({ ...quiet, now: Date.parse(`${LAST}T19:34:00Z`) })).skipped, true);
+  assert.strictEqual(hits.length, 0, 'run ganda: 0 kredit');
+
+  // Belum ditandai selesai: hanya hari terakhir diambil ulang, tanpa kirim ulang (anti-spam)
+  db.delete('sync:done');
   const again = await sync(quiet);
-  assert.strictEqual(hits.filter((p) => p.startsWith('/v2/broker-activity/')).length, 2);
+  assert.strictEqual(hits.filter((p) => p.startsWith('/v2/broker-activity/')).length, 1 + 2);
   assert.ok(!hits.includes('/v2/brokers/') && !hits.includes('/v2/companies/'), 'daftar Broker dan nama dari simpanan');
   assert.strictEqual(again.notified, 0);
   assert.strictEqual(sent.length, 1);
@@ -317,11 +326,42 @@ assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten te
 
   // Telegram gagal: tanda terkirim dihapus supaya run berikutnya mencoba lagi
   for (const k of [...db.keys()]) if (k.startsWith('alert:')) db.delete(k);
+  db.delete('sync:done');
   tgOk = false;
   await assert.rejects(sync(quiet), /chat not found/);
   assert.ok(![...db.keys()].some((k) => k.startsWith('alert:')), 'tanda anti-spam dibatalkan');
+  assert.ok(!db.has('sync:done'), 'batch gagal tidak ditandai selesai');
   tgOk = true;
   assert.strictEqual((await sync(quiet)).notified, 1, 'run berikutnya mengirim');
+
+  // Menunggu rilis: mulai 18.30, Broker muncul di cek ketiga, harga di cek keempat
+  const waits = [], evening = { ...quiet, now: Date.parse(`${LAST}T11:31:00Z`), wait: async (ms) => { waits.push(ms); } };
+  const probes = () => hits.filter((p) => p === '/v2/broker-activity/YP/').length;
+  db.delete('sync:done');
+  hits.length = 0;
+  Object.assign(late, { broker: 2, price: 1 });
+  assert.ok(!(await sync(evening)).skipped);
+  assert.deepStrictEqual([waits, probes()], [[1_800_000, 1_800_000, 1_800_000], 3]);
+  assert.strictEqual(db.get('sync:done'), LAST);
+
+  // Tidak rilis sampai 23.00: 10 cek lalu berhenti, tidak ditandai selesai
+  db.delete('sync:done');
+  hits.length = 0;
+  late.broker = 99;
+  await assert.rejects(sync(evening), /belum merilis data Broker/);
+  assert.deepStrictEqual([hits.length, probes(), db.has('sync:done')], [10, 10, false]);
+
+  // Run terlambat lewat tengah malam tetap memproses hari bursa kemarin, dengan sekali cek
+  waits.length = 0;
+  late.broker = 0;
+  assert.ok(!(await sync({ ...evening, now: Date.parse(`${LAST}T19:34:00Z`) })).skipped);
+  assert.deepStrictEqual([waits.length, db.get('sync:done')], [0, LAST]);
+
+  // Harga tidak rilis sampai 23.00: batch tetap jalan dengan data Broker
+  db.delete('sync:done');
+  late.price = 10;
+  assert.ok(!(await sync(evening)).skipped);
+  db.delete('sync:done');
 
   // Libur bursa (IHSG tanpa bar hari ini): batch dilewati, tidak ada panggilan Sectors
   hits.length = 0;
