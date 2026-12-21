@@ -214,9 +214,9 @@ process.env.ADMIN_PIN = '482913';
 // Notifikasi: Broker Akumulasi Pasif lalu Broker Beli Masif, dipecah di batas 4096 karakter Telegram tanpa memotong Emiten
 const row = { ticker: 'BBCA', sector: 'Financials', close: 9875, hits: [{ id: 'akm_pasif', broker: 'AK', avgPrice: 9640.4 }, { id: 'dis_pasif', broker: 'YP' }, { id: 'beli_masif', broker: 'ZP', avgPrice: 9810 }] };
 const [one] = buildAlerts([row], 'Jumat, 11 Des 2026');
-assert.strictEqual(one, 'SahamPulse: Jumat, 11 Des 2026\n\n#BBCA\n#Financials\n#Rp9.875\nAkumulasi 🔴Masif 🟢Pasif\n#diakumulasi dengan Top 1 broker : AK (Rp9.640)\n#diakumulasi dengan Top 2 broker : ZP (Rp9.810)');
+assert.strictEqual(one, 'SahamPulse: Jumat, 11 Des 2026\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari\n\n#BBCA · Rp9.875\nFinancials\n🟢 Pasif: Broker AK, avg Rp9.640\n🔴 Masif: Broker ZP, avg Rp9.810');
 const same = { ...row, sector: undefined, hits: [{ id: 'akm_pasif', broker: 'AK', avgPrice: 100 }, { id: 'beli_masif', broker: 'AK', avgPrice: 100 }] };
-assert.strictEqual(buildAlerts([same], 'x')[0], 'SahamPulse: x\n\n#BBCA\n#Rp9.875\nAkumulasi 🔴Masif 🟢Pasif\n#diakumulasi dengan Top 1 broker : AK (Rp100)', 'Broker sama cukup sekali; tanpa sektor baris sektor dilewati');
+assert.strictEqual(buildAlerts([same], 'x')[0], 'SahamPulse: x\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari\n\n#BBCA · Rp9.875\n🟢 Pasif: Broker AK, avg Rp100\n🔴 Masif: Broker AK, avg Rp100', 'tanpa sektor baris sektor dilewati');
 const many = buildAlerts(Array(80).fill(row), 'Senin');
 assert.ok(many.length > 1 && many.every((m) => m.length <= 4096 && m.startsWith('SahamPulse: Senin')));
 assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten terkirim');
@@ -301,7 +301,7 @@ assert.strictEqual(many.join('').split('#BBCA').length - 1, 80, 'semua Emiten te
   assert.strictEqual(hits.filter((p) => p.startsWith('/v2/broker-activity/')).length, 1 + 8, 'cek rilis + 2 Broker x 4 potongan 14 hari');
   assert.ok(first.notified === 1 && first.messages === 1 && sent.length === 1);
   assert.strictEqual(sent[0].chat_id, '-100123');
-  assert.match(sent[0].text, /^SahamPulse: .*\n\n#XYZ\n#Energy\n#Rp102\nAkumulasi 🔴Masif 🟢Pasif\n#diakumulasi dengan Top 1 broker : AA \(Rp100\)$/);
+  assert.match(sent[0].text, /\n\n#XYZ · Rp102\nEnergy\n🟢 Pasif: Broker AA, avg Rp100\n🔴 Masif: Broker AA, avg Rp100$/);
   const days = JSON.parse(db.get('broker:sym:XYZ'));
   assert.strictEqual(days.length, 35, 'disimpan 35 hari bursa');
   assert.deepStrictEqual([days.at(-1).f, days.at(-2).f], [null, 2], 'asing hari terakhir belum dirilis; AA dan BB masing-masing f_blot 1');

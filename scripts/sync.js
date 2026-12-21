@@ -125,17 +125,19 @@ async function syncDaily(today, wait, failed) {
   return out;
 }
 
+const LABELS = [['akm_pasif', '🟢 Pasif'], ['beli_masif', '🔴 Masif']]; // label mengikuti Scanner yang meloloskan Broker itu
+
 // Teks Notifikasi, dipecah per 4096 karakter (batas Telegram) supaya tidak ada Emiten yang terpotong.
 function buildAlerts(rows, dateLabel) {
   const head = `SahamPulse: ${dateLabel}`;
   const msgs = [];
-  let cur = head;
+  let cur = `${head}\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari`;
   for (const r of rows) {
-    // Broker Akumulasi Pasif lalu Broker Beli Masif; Broker yang sama cukup sekali
-    const buyers = ['akm_pasif', 'beli_masif'].map((id) => r.hits.find((h) => h.id === id)).filter((h, k, a) => h?.broker && a.findIndex((x) => x?.broker === h.broker) === k);
-    const block = `\n\n#${r.ticker}` + (r.sector ? `\n#${r.sector}` : '') + `\n#Rp${num(r.close)}`
-      + `\nAkumulasi 🔴Masif 🟢Pasif`
-      + buyers.map((h, k) => `\n#diakumulasi dengan Top ${k + 1} broker : ${h.broker}${h.avgPrice ? ` (Rp${num(Math.round(h.avgPrice))})` : ''}`).join('');
+    const block = `\n\n#${r.ticker} · Rp${num(r.close)}` + (r.sector ? `\n${r.sector}` : '')
+      + LABELS.map(([id, label]) => {
+        const h = r.hits.find((x) => x.id === id);
+        return h?.broker ? `\n${label}: Broker ${h.broker}${h.avgPrice ? `, avg Rp${num(Math.round(h.avgPrice))}` : ''}` : '';
+      }).join('');
     if (cur.length + block.length > 4096) {
       msgs.push(cur);
       cur = `${head} (lanjutan)`;
