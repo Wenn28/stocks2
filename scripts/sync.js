@@ -5,7 +5,7 @@
 // 3. Scanner aktif untuk seluruh BEI dengan Parameter Scanner bawaan -> Redis scan:latest
 // 4. Notifikasi ke Grup Telegram untuk Emiten yang lolos Akumulasi Pasif dan Beli Masif sekaligus.
 //   npm run sync    kirim bila TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID terisi, selain itu pesan hanya dicetak
-const { brokerCtx, computeHits, brokerSummary, dominantBrokers, IDX_UNIVERSE } = require('../public/data.js');
+const { brokerCtx, computeHits, brokerSummary, IDX_UNIVERSE } = require('../public/data.js');
 const { redis, tg, sectors, dailyBars } = require('../api/_lib.js');
 
 const KEEP_DAYS = 35; // hari bursa Broker yang disimpan: jendela Pasif (maks 15) + Baseline 20 Hari
@@ -125,24 +125,34 @@ async function syncDaily(today, wait, failed) {
   return out;
 }
 
-const DOMINANT_DAYS = 30; // sama dengan drawer Detail Emiten
-const BANDAR_DAYS = 15; // Broker Dominan di sedikitnya separuh periode = diduga bandar
+// Bandar 2: Broker yang satu grup dengan Emiten itu sendiri.
+// shortcut: daftar tangan, hanya yang diketahui; tambah baris bila ada Emiten lain yang grupnya punya Broker.
+const OWN_BROKER = {
+  BBCA: 'SQ', BBRI: 'OD', BMRI: 'CC', BBNI: 'NI', NISP: 'TP', PNBN: 'GR', PANS: 'GR',
+  SMMA: 'DH', BCAP: 'EP', TRIM: 'LG', RELI: 'LS',
+};
 const LABELS = [['akm_pasif', '🟢 Pasif'], ['beli_masif', '🔴 Masif']]; // label mengikuti Scanner yang meloloskan Broker itu
+
+// Bandar 1 = Broker dengan net buy terbanyak (lembar) selama semua hari yang tersimpan; Bandar 2 = Broker grup Emiten.
+function bandarOf(ticker, days) {
+  const { all } = brokerSummary(brokerCtx(days), 0, days.length - 1);
+  return { hari: days.length, satu: all.reduce((a, b) => (b.lots > a.lots ? b : a)), dua: all.find((x) => x.code === OWN_BROKER[ticker]) };
+}
+const bandarText = (x) => `Broker ${x.code}, net ${x.lots < 0 ? 'jual' : 'beli'} ${num(Math.abs(x.lots) / 100)} lot${x.avg > 0 ? `, avg Rp${num(Math.round(x.avg))}` : ''}`;
 
 // Teks Notifikasi, dipecah per 4096 karakter (batas Telegram) supaya tidak ada Emiten yang terpotong.
 function buildAlerts(rows, dateLabel) {
   const head = `SahamPulse: ${dateLabel}`;
   const msgs = [];
-  let cur = `${head}\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari`;
+  let cur = `${head}\n\n🟢 Pasif = dibeli bertahap beberapa hari\n🔴 Masif = diborong dalam satu hari\n🎯 Bandar 1 = Broker dengan barang terbanyak, ${rows[0].bandar.hari} hari bursa\n🏢 Bandar 2 = Broker milik grup emiten itu sendiri`;
   for (const r of rows) {
     const block = `\n\n#${r.ticker} · Rp${num(r.close)}` + (r.sector ? `\n${r.sector}` : '')
       + LABELS.map(([id, label]) => {
         const h = r.hits.find((x) => x.id === id);
         return h?.broker ? `\n${label}: Broker ${h.broker}${h.avgPrice ? `, avg Rp${num(Math.round(h.avgPrice))}` : ''}` : '';
       }).join('')
-      + (r.dominant.topDays >= BANDAR_DAYS
-        ? `\n🎯 Diduga bandar: Broker ${r.dominant.code}, pembeli terbesar ${r.dominant.topDays} dari ${DOMINANT_DAYS} hari`
-        : `\n⚪ Bandar belum jelas: paling sering Broker ${r.dominant.code}, ${r.dominant.topDays} dari ${DOMINANT_DAYS} hari`);
+      + `\n🎯 Bandar 1: ${bandarText(r.bandar.satu)}`
+      + (r.bandar.dua ? `\n🏢 Bandar 2: ${bandarText(r.bandar.dua)}` : '');
     if (cur.length + block.length > 4096) {
       msgs.push(cur);
       cur = `${head} (lanjutan)`;
@@ -273,8 +283,7 @@ async function batch(today, wait, log) {
   }
   const msgRows = [];
   for (const r of fresh) {
-    const ctx = brokerCtx(blobs[r.ticker]);
-    r.dominant = dominantBrokers(ctx, ctx.bars.length - 1, DOMINANT_DAYS)[0];
+    r.bandar = bandarOf(r.ticker, blobs[r.ticker]);
     try {
       // harga dari simpanan universe, Emiten lain diambil 1 kredit
       const bars = daily[r.ticker] || dailyBars(await call(`/v2/daily/${r.ticker}/`, { start: addDays(last, -10), end: last }, wait));
@@ -316,4 +325,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, buildAlerts };
+module.exports = { run, buildAlerts, bandarOf };
