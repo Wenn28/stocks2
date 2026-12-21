@@ -1009,7 +1009,7 @@ a.btn { text-decoration: none; }
 .broker-cols h4 { font-size: 12px; font-weight: 700; margin-bottom: 4px; }
 .broker-row { padding: 8px 0; border-top: 1px solid var(--border-subtle); font-size: 12px; }
 .broker-row .top { display: flex; justify-content: space-between; gap: 8px; }
-/* panjang batang = besar nilai bersih relatif terhadap Broker terbesar di kedua kolom */
+/* panjang batang = besar lot bersih relatif terhadap Broker terbesar di kedua kolom */
 .broker-bar { height: 4px; border-radius: 2px; background: var(--bg-elevated); margin: 6px 0 4px; }
 .broker-bar span { display: block; height: 100%; border-radius: 2px; }
 .stock-link { font: inherit; color: inherit; padding: 0; text-align: left; }

@@ -2,7 +2,7 @@
 const assert = require('node:assert');
 const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeMava, MAVA_SCANNERS, MAVA_BM, IDX_UNIVERSE } = require('./public/data.js');
 
-// Broker Summary hari ke-1 sampai ke-2: net buy dan net sell terpisah, urut nilai bersih, avg = nilai bersih / lembar bersih
+// Broker Summary hari ke-1 sampai ke-2: net buy dan net sell terpisah, urut lembar bersih, avg = nilai bersih / lembar bersih
 const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) => ({ lots, value, gross, grossValue });
 {
   const flow = { asing: [5, -2, 1], broker: { AA: [d(10, 1000), d(10, 1200), d(0, 0)], BB: [d(-5, -500), d(-5, -500), d(0, 0)], CC: [d(0, 0), d(1, 90), d(1, 110, 3, 330)] } };
@@ -11,6 +11,9 @@ const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) =>
   assert.strictEqual(bs.buy[0].avg, 120);
   assert.deepStrictEqual(bs.sell.map((r) => r.code), ['BB']);
   assert.strictEqual(bs.asing, -1);
+  assert.strictEqual(bs.volume, 13, 'volume = lembar beli AA 10 + CC 3, jual tidak dihitung ganda');
+  const byLots = { asing: [0], broker: { BB: [d(9, 2000)], AA: [d(10, 1000)] } };
+  assert.deepStrictEqual(brokerSummary({ flow: byLots }, 0, 0).buy.map((r) => r.code), ['AA', 'BB'], 'urut lembar, bukan nilai');
   assert.strictEqual(bs.all.length, 3, 'rekap memuat semua Broker');
   const cc = bs.all.find((r) => r.code === 'CC');
   assert.deepStrictEqual([cc.gross, cc.grossAvg], [4, 105], 'total vol = beli + jual, avg = nilai gross / lembar gross');

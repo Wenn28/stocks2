@@ -546,9 +546,9 @@ const lot = (lembar) => fmtCompact(lembar / 100);
 function brokerRows(rows, color, max, emptyMsg) {
   if (!rows.length) return `<p class="muted-note" style="padding:8px 0;">${emptyMsg}</p>`;
   return rows.map((r) => `<div class="broker-row">
-      <div class="top"><strong>${r.code}</strong><strong class="tnum" style="color:${color}">${signed(r.value, rp)}</strong></div>
-      <div class="broker-bar"><span style="width:${Math.max(2, (Math.abs(r.value) / max) * 100)}%;background:${color};"></span></div>
-      <div class="top muted-note tnum"><span>${signed(r.lots / 100, fmtCompact)} lot</span><span>avg ${r.avg == null ? "-" : fmtNum(r.avg)}</span></div>
+      <div class="top"><strong>${r.code}</strong><strong class="tnum" style="color:${color}">${signed(r.lots / 100, fmtCompact)} lot</strong></div>
+      <div class="broker-bar"><span style="width:${Math.max(2, (Math.abs(r.lots) / max) * 100)}%;background:${color};"></span></div>
+      <div class="muted-note tnum">avg ${r.avg == null ? "-" : fmtNum(r.avg)}</div>
     </div>`).join("");
 }
 
@@ -614,9 +614,10 @@ function brokerSectionHtml(s) {
     <div class="period-tabs" role="group" aria-label="Periode Broker Summary">${tabs}</div>${range}`;
   if (from > to) return `<section class="card detail-section">${head}<p class="muted-note" style="margin-top:12px;">Tidak ada hari bursa dengan data Broker pada rentang ini. Data Broker tersedia ${fmtShort.format(s.bars[b.from].t)} sampai ${fmtShort.format(s.bars[b.to].t)}.</p></section>`;
   const bs = brokerSummary(b, from, to), miss = b.flow.asing.slice(from, to + 1).indexOf(null);
-  const max = Math.max(1, ...[...bs.buy, ...bs.sell].map((r) => Math.abs(r.value)));
+  const max = Math.max(1, ...[...bs.buy, ...bs.sell].map((r) => Math.abs(r.lots)));
   return `<section class="card detail-section">${head}
       <p class="muted-note tnum" style="margin-top:10px;">${fmtShort.format(s.bars[from].t)} sampai ${fmtShort.format(s.bars[to].t)} (${to - from + 1} hari bursa)</p>
+      <p class="tnum" style="font-size:14px;margin-top:6px;">Total volume ${esc(s.ticker)}: <strong>${lot(bs.volume)} lot</strong> <span class="muted-note">(${fmtCompact(bs.volume)} lembar)</span></p>
       <div class="broker-cols">
         <div><h4 style="color:var(--green)">Top 5 net buy</h4>${brokerRows(bs.buy, "var(--green)", max, "Tidak ada Broker net buy pada periode ini.")}</div>
         <div><h4 style="color:var(--red)">Top 5 net sell</h4>${brokerRows(bs.sell, "var(--red)", max, "Tidak ada Broker net sell pada periode ini.")}</div>
@@ -626,7 +627,7 @@ function brokerSectionHtml(s) {
         : `Net asing: <strong style="color:${bs.asing >= 0 ? "var(--green)" : "var(--red)"}">${signed(bs.asing / 100, fmtCompact)} lot</strong>`}</p>
       <h4 class="detail-sub">Rekap semua Broker</h4>
       ${rekapHtml(bs.all)}
-      <p class="muted-note" style="margin-top:6px;">${brokerSource(s, b)} Top 5: avg = Harga Rata-rata Broker (nilai bersih ÷ lembar bersih). Rekap: total vol = lot beli + jual, avg harga = rata-rata semua transaksinya.</p>
+      <p class="muted-note" style="margin-top:6px;">${brokerSource(s, b)} Total volume = lot beli semua Broker. Top 5: urut lot bersih, avg = Harga Rata-rata Broker (nilai bersih ÷ lembar bersih). Rekap: total vol = lot beli + jual, avg harga = rata-rata semua transaksinya.</p>
     </section>`;
 }
 

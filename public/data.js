@@ -125,15 +125,15 @@ function brokerAvgPrice(days, i, n = 20) {
 }
 
 // Broker Summary hari ke-from sampai ke-to: semua Broker (tabel rekap), 5 net buy dan 5 net sell terbesar
-// urut nilai bersih, plus net asing. avg = Harga Rata-rata Broker; grossAvg = rata-rata harga semua transaksinya.
+// urut lembar bersih, volume (lembar beli semua Broker), plus net asing. avg = Harga Rata-rata Broker; grossAvg = rata-rata harga semua transaksinya.
 function brokerSummary({ flow }, from, to) {
   const all = Object.entries(flow.broker).map(([code, d]) => {
     const w = d.slice(from, to + 1);
     const lots = sum(w.map((x) => x.lots)), value = sum(w.map((x) => x.value)), gross = sum(w.map((x) => x.gross));
     return { code, lots, value, avg: lots === 0 ? null : value / lots, gross, grossAvg: gross ? sum(w.map((x) => x.grossValue)) / gross : null };
   });
-  const top = (sign) => all.filter((r) => Math.sign(r.lots) === sign).sort((a, b) => sign * (b.value - a.value)).slice(0, 5);
-  return { all, buy: top(1), sell: top(-1), asing: sum(flow.asing.slice(from, to + 1)) };
+  const top = (sign) => all.filter((r) => Math.sign(r.lots) === sign).sort((a, b) => sign * (b.lots - a.lots)).slice(0, 5);
+  return { all, buy: top(1), sell: top(-1), volume: sum(all.map((r) => (r.gross + r.lots) / 2)), asing: sum(flow.asing.slice(from, to + 1)) };
 }
 
 // Broker yang net buy di setiap hari dari n hari bursa sampai hari ke-i.
