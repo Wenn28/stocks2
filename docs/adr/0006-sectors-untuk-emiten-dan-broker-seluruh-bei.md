@@ -2,7 +2,7 @@
 
 Menggantikan bagian sumber data di ADR 0003 dan bagian Alert di ADR 0005. Pemilik berlangganan Sectors paket Insider (5.000 kredit per bulan) dan ingin semua data Emiten berasal dari sana, kecuali grafik IHSG yang tetap dari Yahoo karena Sectors tidak punya data intraday. Kuota itu tidak cukup untuk harga OHLC seluruh BEI (sekitar 950 kredit per hari), tetapi cukup untuk data Broker seluruh BEI: `broker-activity` per kode Broker memuat semua Emiten yang ditransaksikan Broker itu, jadi 88 Broker = 88 kredit per hari. Karena itu harga OHLC hanya diambil untuk 45 Emiten universe (dan Emiten lain saat drawer-nya dibuka), sedangkan Scanner Broker berjalan di seluruh BEI dengan volume dan Harga Rata-rata Transaksi yang dihitung dari data Broker.
 
-Satu batch GitHub Actions pukul 21.00 WIB mengambil data hari itu ke Redis, menjalankan Scanner, dan mengirim Notifikasi. Halaman hanya membaca Redis, jadi membuka app tidak memakan kredit kecuali untuk harga Emiten di luar universe.
+Satu batch GitHub Actions per hari bursa, dipicu cron-job.org pukul 18.30 WIB (jadwal GitHub pukul 21.00 hanya cadangan karena sering terlambat berjam-jam), menunggu Sectors merilis data hari itu dengan cek tiap 30 menit sampai pukul 23.00. Setelah rilis, batch mengambil data hari itu ke Redis, menjalankan Scanner, dan mengirim Notifikasi. Halaman hanya membaca Redis, jadi membuka app tidak memakan kredit kecuali untuk harga Emiten di luar universe.
 
 ## Considered Options
 
@@ -15,4 +15,4 @@ Satu batch GitHub Actions pukul 21.00 WIB mengambil data hari itu ke Redis, menj
 - Hanya Akumulasi Pasif, Distribusi Pasif, Beli Masif, dan Jual Masif yang aktif. Scanner lain, menu Scanner Mava, dan Probabilitas disembunyikan (kodenya tetap). Probabilitas butuh riwayat lebih dari 70 hari, sedangkan riwayat Broker hanya sekitar 35 hari bursa.
 - Notifikasi hanya untuk Emiten yang lolos Akumulasi Pasif dan Beli Masif sekaligus, di dalam maupun di luar universe.
 - Hasil Scanner di luar universe memakai Parameter Scanner bawaan; parameter buatan Pengguna hanya berlaku untuk Emiten yang termuat di browser.
-- Perkiraan pemakaian: sekitar 2.900 kredit per bulan, ditambah sekitar 600 kredit pengambilan awal.
+- Perkiraan pemakaian: sekitar 2.900 kredit per bulan, ditambah sekitar 600 kredit pengambilan awal. Cek rilis data menambah 2 sampai 11 kredit per hari bursa.

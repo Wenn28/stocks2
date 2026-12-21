@@ -2,13 +2,18 @@ name: Batch malam Sectors dan Notifikasi Telegram
 
 on:
   schedule:
-    - cron: "0 14 * * 1-5" # 21.00 WIB, Senin sampai Jumat, setelah data Broker Sectors tersedia (ADR 0006). Jadwal GitHub bisa terlambat beberapa menit.
-  workflow_dispatch: # tombol "Run workflow" di tab Actions
+    - cron: "0 14 * * 1-5" # 21.00 WIB, cadangan: jadwal GitHub bisa terlambat berjam-jam. Pemicu utama cron-job.org pukul 18.30 WIB (ADR 0006).
+  workflow_dispatch: # dipanggil cron-job.org, juga tombol "Run workflow" di tab Actions
+
+# Run cadangan menunggu run utama selesai, lalu berhenti tanpa memakai kredit.
+concurrency:
+  group: sync
+  cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 330 # menunggu rilis data 18.30 sampai 23.00 WIB, lalu batch
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
