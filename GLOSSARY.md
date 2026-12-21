@@ -61,7 +61,7 @@ Persentase kejadian historis, setelah Emiten lolos sebuah Scanner, yang harganya
 _Avoid_: Sinyal jual, sell
 
 **Notifikasi**:
-Pesan Telegram ke Grup Telegram yang mengabarkan Emiten BEI mana pun yang pada hari itu lolos Akumulasi Pasif dan Beli Masif sekaligus: harga, High/Low, volume, nilai transaksi, dan Broker net buy terbesar. Dikirim setiap hari bursa pada malam hari setelah data Broker tersedia; satu Emiten dikirim sekali per hari.
+Pesan Telegram ke Grup Telegram yang mengabarkan Emiten BEI mana pun yang pada hari itu lolos Akumulasi Pasif dan Beli Masif sekaligus: harga, sektor, serta Broker yang meloloskan tiap Scanner itu dengan Harga Rata-rata Broker-nya. Dikirim setiap hari bursa pada malam hari setelah data Broker tersedia; satu Emiten dikirim sekali per hari.
 _Avoid_: Alert, push, pemberitahuan
 
 **Grup Telegram**:
