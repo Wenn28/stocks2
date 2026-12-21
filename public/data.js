@@ -117,6 +117,10 @@ function brokerFlow(bars, days) {
   return { flow: { broker, asing: day.map((d) => (d?.f == null ? (d ? null : 0) : d.f * 100)) }, from, to };
 }
 
+// Bar from..to yang diperdagangkan tetapi tanpa satu pun Broker: Sectors kadang hanya memberi total dengan kode "--".
+const emptyBrokerDays = ({ flow }, bars, from, to) =>
+  bars.filter((b, i) => i >= from && i <= to && b.v > 0 && !Object.values(flow.broker).some((d) => d[i].gross > 0));
+
 // Harga Rata-rata Broker: nilai bersih / lembar bersih selama `days` hari bursa sampai hari ke-i.
 function brokerAvgPrice(days, i, n = 20) {
   const w = days.slice(Math.max(0, i - n + 1), i + 1);
@@ -682,5 +686,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, IDX_UNIVERSE };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, IDX_UNIVERSE };
 }

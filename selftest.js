@@ -1,6 +1,6 @@
 // Cek kecil untuk perhitungan di public/data.js, PIN di api/, dan batch Alert di scripts/. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeMava, MAVA_SCANNERS, MAVA_BM, IDX_UNIVERSE } = require('./public/data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeMava, MAVA_SCANNERS, MAVA_BM, IDX_UNIVERSE } = require('./public/data.js');
 
 // Broker Summary hari ke-1 sampai ke-2: net buy dan net sell terpisah, urut lembar bersih, avg = nilai bersih / lembar bersih
 const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) => ({ lots, value, gross, grossValue });
@@ -32,6 +32,8 @@ const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) =>
   assert.deepStrictEqual(brokerSummary(real, 1, 2).buy.map((r) => [r.code, r.value]), [['AG', 4800], ['ZP', 3000]]);
   assert.strictEqual(brokerFlow(bars, [{ date: '2025-01-02', f: 0, b: {} }]), null, 'tidak ada tanggal yang cocok');
   assert.deepStrictEqual(brokerFlow(bars, [{ date: '2026-12-18', f: null, b: {} }]).flow.asing, [0, 0, 0, null], 'data asing belum dirilis');
+  const traded = [5, 5, 0, 5].map((v) => ({ v })), gap = { flow: { broker: { AG: [d(1, 1), d(0, 0), d(0, 0), d(0, 0)] } } };
+  assert.deepStrictEqual(emptyBrokerDays(gap, traded, 0, 2), [traded[1]], 'hari tanpa transaksi dan hari di luar periode bukan data kosong');
 }
 
 // Broker konsisten, MA-5, Broker Dominan
