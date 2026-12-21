@@ -61,7 +61,7 @@ Persentase kejadian historis, setelah Emiten lolos sebuah Scanner, yang harganya
 _Avoid_: Sinyal jual, sell
 
 **Notifikasi**:
-Pesan Telegram ke Grup Telegram yang mengabarkan Emiten BEI mana pun yang pada hari itu lolos Akumulasi Pasif dan Beli Masif sekaligus: harga, sektor, serta Broker yang meloloskan tiap Scanner itu dengan Harga Rata-rata Broker-nya. Dikirim setiap hari bursa pada malam hari setelah data Broker tersedia; satu Emiten dikirim sekali per hari.
+Pesan Telegram ke Grup Telegram yang mengabarkan Emiten BEI mana pun yang pada hari itu lolos Akumulasi Pasif dan Beli Masif sekaligus: harga, sektor, serta Broker yang meloloskan tiap Scanner itu dengan Harga Rata-rata Broker-nya, serta Bandar 1 dan Bandar 2. Dikirim setiap hari bursa pada malam hari setelah data Broker tersedia; satu Emiten dikirim sekali per hari.
 _Avoid_: Alert, push, pemberitahuan
 
 **Grup Telegram**:
@@ -133,6 +133,14 @@ _Avoid_: Sekuritas, bandar
 **Kelompok Broker**:
 Beberapa Broker yang disusun seorang pengguna karena ia anggap bertindak untuk pihak yang sama. Hanya terlihat oleh pengguna itu.
 _Avoid_: Afiliasi, grup bandar, institusi
+
+**Bandar 1**:
+Broker dengan net buy terbanyak (lembar) di sebuah Emiten selama semua hari bursa yang tersimpan (sekitar 35). Kepemilikan sebelum periode itu tidak terlihat.
+_Avoid_: Broker Dominan, bandar utama
+
+**Bandar 2**:
+Broker yang satu grup dengan Emiten itu sendiri, misalnya SQ (BCA Sekuritas) di BBCA. Hanya ada untuk Emiten yang grupnya diketahui punya Broker.
+_Avoid_: Kelompok Broker, Broker terafiliasi
 
 **Harga Rata-rata Broker**:
 Nilai transaksi bersih seorang Broker di sebuah Emiten selama sejumlah hari bursa terakhir (bawaan 20, bisa diubah per Scanner) dibagi lembar bersihnya, yaitu (nilai beli − nilai jual) ÷ (lembar beli − lembar jual). Bisa jauh dari harga pasar ketika beli dan jual hampir seimbang.
