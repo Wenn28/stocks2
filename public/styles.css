@@ -225,7 +225,10 @@ input, select { font-family: inherit; color: inherit; }
   transition: border-color 0.15s;
 }
 
-.search-box:focus-within { border-color: var(--blue); }
+/* fokus ditandai pada kotaknya, bukan input di dalamnya, supaya tidak ada dua bingkai */
+.search-box:focus-within { border-color: var(--blue); outline: 2px solid var(--blue-light); }
+.search-box input:focus-visible { outline: none; }
+.search-label { display: flex; align-items: center; gap: 8px; height: 100%; font-size: 12px; font-weight: 600; color: var(--text-2); cursor: pointer; }
 .search-box svg { width: 14px; height: 14px; color: var(--text-3); flex-shrink: 0; }
 .search-box input {
   flex: 1;
@@ -273,6 +276,8 @@ input, select { font-family: inherit; color: inherit; }
 }
 .search-hit:last-child { border-bottom: none; }
 .search-hit:hover { background: var(--bg-elevated); }
+.search-hit:active { background: var(--bg-elevated-2); }
+.search-hit:focus-visible { outline-offset: -2px; } /* dropdown memotong bingkai yang keluar */
 
 .ticker-strip {
   display: flex;
@@ -870,7 +875,12 @@ table.scanner-table {
 
 @media (max-width: 1024px) {
   .sidebar { display: none; }
-  .topbar { display: none; }
+  /* topbar tinggal kotak cari, di bawah header mobile; ikut tergulung supaya layar kecil tetap lega */
+  .topbar { position: relative; height: auto; padding: 8px 14px; }
+  .topbar-actions, .kbd-chip { display: none; }
+  .search-wrap { max-width: none; }
+  .search-box { height: 44px; }
+  .search-box input { height: 100%; font-size: 16px; } /* di bawah 16px, Safari iOS memperbesar halaman saat fokus */
   .mobile-header {
     display: flex;
     align-items: center;
