@@ -1005,6 +1005,8 @@ a.btn { text-decoration: none; }
 .detail-hit:first-of-type { border-top: none; }
 .detail-hit .stack-cell { align-items: flex-end; text-align: right; }
 .period-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.data-warn { margin: 10px 0; padding: 10px 12px; border-radius: 8px; background: var(--amber-pill); font-size: 12px; line-height: 1.5; }
+.data-warn strong { color: var(--amber); }
 .broker-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
 .broker-cols h4 { font-size: 12px; font-weight: 700; margin-bottom: 4px; }
 .broker-row { padding: 8px 0; border-top: 1px solid var(--border-subtle); font-size: 12px; }

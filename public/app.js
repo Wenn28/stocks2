@@ -615,8 +615,12 @@ function brokerSectionHtml(s) {
   if (from > to) return `<section class="card detail-section">${head}<p class="muted-note" style="margin-top:12px;">Tidak ada hari bursa dengan data Broker pada rentang ini. Data Broker tersedia ${fmtShort.format(s.bars[b.from].t)} sampai ${fmtShort.format(s.bars[b.to].t)}.</p></section>`;
   const bs = brokerSummary(b, from, to), miss = b.flow.asing.slice(from, to + 1).indexOf(null);
   const max = Math.max(1, ...[...bs.buy, ...bs.sell].map((r) => Math.abs(r.lots)));
+  const empty = emptyBrokerDays(b, s.bars, from, to);
+  const warn = empty.length ? `<div class="data-warn tnum"><strong>Data Broker tidak lengkap: ${empty.length} dari ${to - from + 1} hari kosong</strong>
+      <p>Sectors tidak punya rincian Broker untuk ${empty.map((x) => `${fmtShort.format(x.t)} (${lot(x.v)} lot)`).join(", ")}. Transaksi hari itu belum masuk ke angka di bawah.</p></div>` : "";
   return `<section class="card detail-section">${head}
       <p class="muted-note tnum" style="margin-top:10px;">${fmtShort.format(s.bars[from].t)} sampai ${fmtShort.format(s.bars[to].t)} (${to - from + 1} hari bursa)</p>
+      ${warn}
       <p class="tnum" style="font-size:14px;margin-top:6px;">Total volume ${esc(s.ticker)}: <strong>${lot(bs.volume)} lot</strong> <span class="muted-note">(${fmtCompact(bs.volume)} lembar)</span></p>
       <div class="broker-cols">
         <div><h4 style="color:var(--green)">Top 5 net buy</h4>${brokerRows(bs.buy, "var(--green)", max, "Tidak ada Broker net buy pada periode ini.")}</div>

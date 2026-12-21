@@ -7,7 +7,7 @@ Dial: ENERGY 2 / RHYTHM 2 / MOTION 2
 ## Keputusan dan alasannya
 
 - **Tema gelap tetap.** Layar dipakai lama untuk membaca grafik dan tabel. Latar gelap menurunkan silau dan membuat warna naik/turun lebih menonjol.
-- **Palet.** Netral (latar, garis, teks), hijau untuk naik, merah untuk turun, biru sebagai satu-satunya aksen untuk kontrol dan fokus. Amber hanya untuk status "Data contoh". Tidak ada warna lain.
+- **Palet.** Netral (latar, garis, teks), hijau untuk naik, merah untuk turun, biru sebagai satu-satunya aksen untuk kontrol dan fokus. Amber hanya untuk status "Data contoh" dan "Data Broker tidak lengkap". Tidak ada warna lain.
 - **Avatar Emiten netral.** Warna acak per Emiten tidak membawa arti dan bersaing dengan hijau/merah.
 - **Font sistem** (`system-ui`). Halaman tidak menunggu server font, dan angka tetap rata lewat `tabular-nums`.
 - **Huruf kapital** hanya di kepala kolom tabel, supaya kepala kolom terbaca beda dari isi sel. Label lain memakai huruf biasa.
