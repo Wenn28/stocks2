@@ -69,12 +69,12 @@
         </div>
       </header>
 
-      <!-- Desktop Top Bar -->
+      <!-- Top Bar: di mobile hanya kotak cari yang tampil -->
       <header class="topbar">
         <div class="search-wrap">
           <div class="search-box">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="16.6" y1="16.6" x2="21" y2="21"/></svg>
-            <input type="text" id="globalSearch" placeholder="Cari emiten, mis. BBCA, BBRI, BREN..." autocomplete="off" />
+            <label class="search-label" for="globalSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.6" y1="16.6" x2="21" y2="21"/></svg>Cari</label>
+            <input type="text" id="globalSearch" placeholder="Kode atau nama Emiten" autocomplete="off" />
             <span class="kbd-chip">Ctrl K</span>
           </div>
           <div class="search-dropdown" id="searchDropdown"></div>
