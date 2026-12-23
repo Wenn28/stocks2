@@ -9,7 +9,6 @@ let state = {
   selectedTicker: "BBCA",
   scannerTab: "all",
   scanSort: null, // { key, dir } urutan tabel Scanner dashboard; null = urutan universe
-  mavaTab: "under20_bm",
   watchlistTickers: [],
   wlGroups: ["Umum"],
   wlGroupOf: {}, // kode Emiten -> nama Grup Watchlist; tanpa entri = "Umum"
@@ -130,7 +129,6 @@ function switchView(viewName) {
 
   if (viewName === "scanner") renderStudioGrid();
   if (viewName === "watchlist") renderFullWatchlist();
-  if (viewName === "mava") renderMava();
 }
 
 document.querySelectorAll("#desktopNav .nav-item, #mobileNav .mnav-btn").forEach((btn) => {
@@ -801,7 +799,6 @@ async function toggleWatchlist(ticker, group = "Umum") {
   renderDashScanner();
   if (state.view === "scanner") renderStudioGrid();
   if (state.view === "watchlist") renderFullWatchlist();
-  if (state.view === "mava") renderMava();
   if (state.detailTicker) renderDetail();
 }
 
@@ -975,7 +972,7 @@ function renderStudioGrid() {
 let editingScanner = null;
 
 function openParamsModal(id) {
-  const sc = [...SCANNERS, MAVA_BM, ...MAVA_SCANNERS].find((x) => x.id === id);
+  const sc = SCANNERS.find((x) => x.id === id);
   editingScanner = sc;
   const p = paramsOf(sc);
   document.getElementById("paramsTitle").textContent = `Atur ${sc.name}`;
@@ -995,7 +992,6 @@ function applyParams(values) {
   closeModals();
   renderStudioGrid();
   renderDashScanner();
-  renderMava();
   showToast(`${editingScanner.name}: ${values ? "parameter disimpan" : "kembali ke bawaan"}, hasil Scanner dihitung ulang`);
 }
 
@@ -1007,56 +1003,12 @@ document.getElementById("paramsForm").addEventListener("submit", (e) => {
     if (!Number.isFinite(v) || v < d.min || v > d.max) { showToast(`${d.label} harus antara ${fmtP(d.min)} dan ${fmtP(d.max)}`); return; }
     if (v !== d.def) values[d.key] = v;
   }
-  const el = e.target.elements;
-  if (el.dari && Number(el.dari.value) > Number(el.sampai.value)) { showToast("Hari paling cepat tidak boleh lebih besar dari hari paling lama"); return; }
   applyParams(Object.keys(values).length ? values : null);
 });
 
 document.getElementById("paramsReset").addEventListener("click", () => applyParams(null));
 
-// === HALAMAN SCANNER MAVA ===
-const mavaRows = (id) => getAllStocks()
-  .map((s) => ({ s, hit: s.mava?.find((h) => h.id === id) }))
-  .filter((r) => r.hit)
-  .sort((a, b) => b.hit.key - a.hit.key);
-
-function renderMava() {
-  const tabs = document.getElementById("mavaTabs");
-  tabs.innerHTML = MAVA_SCANNERS.map((sc) => {
-    const on = state.mavaTab === sc.id;
-    return `<button class="pill-tab ${on ? "active" : ""}" aria-pressed="${on}" data-mava="${sc.id}">#${sc.num} ${sc.name} (${mavaRows(sc.id).length})</button>`;
-  }).join("");
-  tabs.querySelectorAll("[data-mava]").forEach((b) => b.addEventListener("click", () => { state.mavaTab = b.dataset.mava; renderMava(); }));
-
-  const sc = MAVA_SCANNERS.find((x) => x.id === state.mavaTab);
-  const changed = (id) => (state.scannerParams[id] ? " (diubah)" : "");
-  document.getElementById("mavaRule").textContent = `#${sc.num} ${sc.name}: ${sc.rule(paramsOf(sc))}${changed(sc.id)}`;
-  document.getElementById("mavaParams").hidden = !sc.params.length;
-  document.getElementById("mavaParams").textContent = `Atur #${sc.num}`;
-  document.getElementById("mavaBmNote").textContent = `${fmtP(paramsOf(MAVA_BM).kali)}×${changed(MAVA_BM.id)}`;
-  const rows = mavaRows(sc.id);
-  const tbody = document.getElementById("mavaBody");
-  if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="empty-note">${dataStatusHtml() || `Tidak ada Emiten yang lolos ${sc.name} hari ini.`}</td></tr>`;
-    return;
-  }
-  tbody.innerHTML = rows.map(({ s, hit }) => {
-    const inWl = state.watchlistTickers.includes(s.ticker);
-    return `<tr>
-      <td>${stockCell(s)}</td>
-      <td class="tnum ${flashClass(s)}" style="text-align:right;font-weight:700;">${fmtNum(s.price)}</td>
-      <td style="text-align:right;"><div class="chg-cell"><span class="badge ${s.chgPct >= 0 ? "badge-green" : "badge-red"} tnum">${fmtPct(s.chgPct)}</span>${sparkSvg(s.spark, s.spark.at(-1) >= s.spark[0])}</div></td>
-      <td class="tnum">${esc(hit.txt)}</td>
-      <td style="text-align:center;"><button class="star-btn ${inWl ? "active" : ""}" data-star="${s.ticker}" aria-label="${inWl ? "Hapus" : "Tambah"} ${s.ticker} ${inWl ? "dari" : "ke"} Watchlist">${inWl ? "★" : "☆"}</button></td>
-    </tr>`;
-  }).join("");
-  tbody.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", () => toggleWatchlist(b.dataset.star)));
-}
-
 const SCANNER_METRIC = (sc) => (["akm_asing", "dis_asing", "lonjakan", "nilai_besar", "spring", "sos", "wyckoff"].includes(sc.id) ? "RVOL" : "BROKER");
-
-document.getElementById("mavaParams").addEventListener("click", () => openParamsModal(state.mavaTab));
-document.getElementById("mavaBmParams").addEventListener("click", () => openParamsModal(MAVA_BM.id));
 
 // === GLOBAL SEARCH ===
 const searchInput = document.getElementById("globalSearch");
@@ -1270,7 +1222,6 @@ async function refreshAll() {
   renderDashScanner();
   if (state.view === "scanner") renderStudioGrid();
   if (state.view === "watchlist") renderFullWatchlist();
-  if (state.view === "mava") renderMava();
   if (state.detailTicker) renderDetail();
   for (const s of getAllStocks()) s.flash = 0;
   refreshing = false;
@@ -1293,7 +1244,7 @@ function showToast(msg) {
 // === INIT ===
 loadState();
 const initialView = new URLSearchParams(window.location.search).get("view") || window.location.hash.slice(1);
-if (["dashboard", "watchlist", "scanner"].includes(initialView)) switchView(initialView); // Scanner Mava disembunyikan (ADR 0006)
+if (["dashboard", "watchlist", "scanner"].includes(initialView)) switchView(initialView);
 renderIHSGChart(null);
 if (tokenValid()) {
   lockEl.hidden = true;
