@@ -1,6 +1,6 @@
 // Cek kecil untuk perhitungan di public/data.js, PIN di api/, dan batch Alert di scripts/. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeSmc, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE } = require('./public/data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, lastSession, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeSmc, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE } = require('./public/data.js');
 
 // Broker Summary hari ke-1 sampai ke-2: net buy dan net sell terpisah, urut lembar bersih, avg = nilai bersih / lembar bersih
 const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) => ({ lots, value, gross, grossValue });
@@ -165,6 +165,12 @@ rescan([s]);
 assert.ok(!s.hits.some((h) => h.id === 'akm_pasif'), 'rescan memakai parameter baru');
 delete SCANNER_PARAMS.akm_pasif;
 
+// IHSG 1D: hanya hari bursa terakhir; prevClose dari close terakhir hari sebelumnya (data 5 hari)
+const at = (d, hm) => Date.parse(`${d}T${hm}:00+07:00`);
+const ses = lastSession({ meta: { symbol: '^JKSE', chartPreviousClose: 1 }, bars: [{ t: at('2026-12-21', '15:55'), c: 10 }, { t: at('2026-12-22', '09:00'), c: 11 }, { t: at('2026-12-22', '15:55'), c: 12 }] });
+assert.deepStrictEqual([ses.bars.map((b) => b.c), ses.meta.chartPreviousClose], [[11, 12], 10]);
+assert.strictEqual(lastSession({ meta: { chartPreviousClose: 7 }, bars: [{ t: at('2026-12-22', '09:00'), c: 11 }] }).meta.chartPreviousClose, 7, 'tanpa hari sebelumnya: prevClose Yahoo');
+assert.throws(() => lastSession({ meta: { symbol: '^JKSE' }, bars: [] }), /data kosong/);
 const ds = buildIhsg({ meta: { chartPreviousClose: 99, regularMarketTime: 1 }, bars: flat }, '1M');
 assert.strictEqual(ds.series.length, ds.ma20.length);
 

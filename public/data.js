@@ -13,7 +13,7 @@ const DEFAULT_WL_TICKERS = ["BBCA", "BBRI", "BMRI", "TLKM", "ASII", "BREN", "GOT
 
 // Timeframe IHSG -> parameter Yahoo.
 const IHSG_TF = {
-  "1D": { range: "1d", interval: "5m", fmt: { hour: "2-digit", minute: "2-digit" } },
+  "1D": { range: "5d", interval: "5m", fmt: { hour: "2-digit", minute: "2-digit" } },
   "1W": { range: "5d", interval: "30m", fmt: { weekday: "short", hour: "2-digit" } },
   "1M": { range: "1mo", interval: "1d", fmt: { day: "2-digit", month: "short" } },
   "1Y": { range: "1y", interval: "1wk", fmt: { month: "short", year: "2-digit" } },
@@ -567,11 +567,19 @@ function buildIhsg({ meta, bars }, tf) {
   };
 }
 
+// Hari bursa terakhir yang punya bar dari grafik beberapa hari; prevClose = close terakhir hari sebelumnya.
+// 1D diambil 5 hari karena sampai sekitar 09.10 WIB Yahoo belum punya bar hari ini.
+function lastSession({ meta, bars }) {
+  if (!bars.length) throw new Error(`${meta.symbol}: data kosong`);
+  const day = wibDay(bars.at(-1).t), k = bars.findIndex((b) => wibDay(b.t) === day);
+  return { meta: { ...meta, chartPreviousClose: bars[k - 1]?.c ?? meta.chartPreviousClose }, bars: bars.slice(k) };
+}
+
 async function loadIhsg(tf) {
-  const cfg = IHSG_TF[tf];
-  IHSG_DATASETS[tf] = buildIhsg(await fetchChart("^JKSE", cfg.range, cfg.interval), tf);
+  const cfg = IHSG_TF[tf], chart = await fetchChart("^JKSE", cfg.range, cfg.interval);
+  IHSG_DATASETS[tf] = buildIhsg(tf === "1D" ? lastSession(chart) : chart, tf);
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, smcContext, computeSmc, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, lastSession, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, smcContext, computeSmc, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE };
 }
