@@ -411,7 +411,92 @@ function computeHits(ctx, minNilai = MIN_NILAI) {
 
 // Hitung ulang hits semua Emiten setelah parameter berubah.
 function rescan(stocks) {
-  for (const s of stocks) { s.hits = s.bctx ? computeHits(s.bctx) : []; }
+  for (const s of stocks) { s.hits = s.bctx ? computeHits(s.bctx) : []; s.smc = computeSmc(s.bars); }
+}
+
+// === SCANNER SMC ===
+// Sebagian Smart Money Concepts LuxAlgo (TradingView, CC BY-NC-SA 4.0), hanya sinyal bullish dari bar harian.
+// Tidak dibuat: EQH/EQL, Strong/Weak, Premium/Discount, PDH/PDL, filter confluence, struktur ganda internal/swing.
+// Ambang Order Block memakai Cumulative Mean Range (opsi LuxAlgo), bukan ATR 200: Emiten di luar universe hanya punya sekitar 60 bar.
+const SMC_STRUCT = { id: "smc_struct", name: "Struktur SMC", params: [{ key: "len", label: "Panjang swing (candle sesudah titik swing)", def: 5, min: 3, max: 50, step: 1 }] };
+
+// Satu kali jalan dari bar pertama: titik swing, tembus struktur, Order Block dan FVG bullish yang masih hidup.
+function smcContext(bars, len) {
+  const events = [], obs = [], cmr = [];
+  let fvgs = [], os = 0, top = null, btm = null, trend = 0, cumRange = 0, cumDelta = 0;
+  bars.forEach((b, i) => {
+    cumRange += b.h - b.l;
+    cmr[i] = cumRange / Math.max(i, 1);
+    const topY1 = top ? top.y : 0, btmY1 = btm ? btm.y : 0; // level kemarin, untuk crossover
+    // Swing satu sisi: bar len hari lalu dibandingkan hanya dengan len bar sesudahnya
+    if (i >= len) {
+      const k = i - len, w = bars.slice(k + 1, i + 1), prevOs = os;
+      os = bars[k].h > Math.max(...w.map((x) => x.h)) ? 0 : bars[k].l < Math.min(...w.map((x) => x.l)) ? 1 : os;
+      if (os === 0 && prevOs !== 0) top = { y: bars[k].h, x: k, live: true };
+      if (os === 1 && prevOs !== 1) btm = { y: bars[k].l, x: k, live: true };
+    }
+    const prev = bars[i - 1];
+    if (prev && top?.live && b.c > top.y && prev.c <= topY1) {
+      events.push({ i, type: trend < 0 ? "CHoCH" : "BOS", y: top.y });
+      // Order Block: low terendah antara titik swing dan candle tembus, candle dengan range >= 2x rata-rata dilewati
+      let k = -1;
+      for (let j = i - 1; j > top.x; j--) if (bars[j].h - bars[j].l < cmr[j] * 2 && (k < 0 || bars[j].l < bars[k].l)) k = j;
+      if (k < 0) k = i - 1;
+      obs.push({ top: bars[k].h, btm: bars[k].l, at: i });
+      top.live = false;
+      trend = 1;
+    }
+    if (prev && btm?.live && b.c < btm.y && prev.c >= btmY1) { btm.live = false; trend = -1; }
+    for (let k = obs.length - 1; k >= 0; k--) if (b.c < obs[k].btm) obs.splice(k, 1); // close tembus bawah zona
+    // FVG: low hari ini di atas high 2 hari lalu, candle tengah close di atasnya dengan body > 2x rata-rata body
+    if (prev) {
+      const delta = ((prev.c - prev.o) / prev.o) * 100, a = bars[i - 2];
+      cumDelta += Math.abs(delta);
+      if (a && b.l > a.h && prev.c > a.h && delta > (cumDelta / i) * 2) fvgs.push({ top: b.l, btm: a.h, i });
+    }
+    fvgs = fvgs.filter((f) => b.l >= f.btm); // tertutup saat wick menyentuh batas bawah celah
+  });
+  return { events, obs, fvgs, trend };
+}
+
+const pBaru = { key: "hari", label: "Terjadi dalam berapa hari bursa terakhir", def: 3, min: 1, max: 20, step: 1 };
+// test(x, p) -> false atau { txt, key }; key besar = urutan atas.
+const SMC_SCANNERS = [
+  ...["CHoCH", "BOS"].map((type) => ({
+    id: `smc_${type.toLowerCase()}`, name: `${type} Bullish`, params: [pBaru],
+    rule: (p) => `Close menembus swing high saat tren ${type === "CHoCH" ? "turun (tren berbalik naik)" : "naik (tren berlanjut)"} dalam ${p.hari} hari terakhir, dan tren masih naik`,
+    test: ({ events, trend, last }, p) => {
+      const e = events.findLast((x) => x.type === type);
+      return trend > 0 && e && last - e.i < p.hari && { txt: `${last - e.i} hari lalu • tembus ${fmtP(e.y)}`, key: -(last - e.i) };
+    },
+  })),
+  {
+    id: "smc_ob", name: "Order Block Bullish", params: [],
+    rule: () => "Low hari ini turun menyentuh Order Block bullish (kemarin masih di atas zona), dan close belum menembus bawah zona",
+    test: ({ obs, bars, last }) => {
+      const ob = obs.findLast((o) => o.at < last && bars[last - 1].l > o.top && bars[last].l <= o.top);
+      return ob && { txt: `Zona ${fmtP(ob.btm)} sampai ${fmtP(ob.top)}`, key: ob.at };
+    },
+  },
+  {
+    id: "smc_fvg", name: "FVG Bullish", params: [],
+    rule: () => "Low hari ini masuk Fair Value Gap bullish yang belum tertutup",
+    test: ({ fvgs, bars, last }) => {
+      const f = fvgs.findLast((x) => x.i < last && bars[last].l <= x.top);
+      return f && { txt: `Celah ${fmtP(f.btm)} sampai ${fmtP(f.top)} • ${last - f.i} hari lalu`, key: f.i };
+    },
+  },
+];
+
+// Scanner SMC yang diloloskan pada hari bursa terakhir: [{ id, txt, key }]. Filter nilai sama dengan Scanner Broker.
+function computeSmc(bars) {
+  const last = bars.length - 1;
+  if (last < 30 || !(bars[last].c * bars[last].v >= MIN_NILAI)) return [];
+  const x = { ...smcContext(bars, paramsOf(SMC_STRUCT).len), bars, last };
+  return SMC_SCANNERS.flatMap((sc) => {
+    const r = sc.test(x, paramsOf(sc));
+    return r ? [{ id: sc.id, ...r }] : [];
+  });
 }
 
 // Gabungkan metadata + bar harian + hari Broker jadi baris Emiten untuk UI.
@@ -424,7 +509,7 @@ function buildStock(meta, { meta: ym, bars }, days = []) {
   return Object.assign(meta, {
     flash: meta.price == null ? 0 : Math.sign(price - meta.price), // arah perubahan sejak muat sebelumnya
     name: ym.shortName || ym.longName || meta.name || meta.ticker,
-    bars, bctx, hits: bctx ? computeHits(bctx) : [],
+    bars, bctx, hits: bctx ? computeHits(bctx) : [], smc: computeSmc(bars),
     brokerLoad: days.length ? { days, at: Date.now() } : undefined, // drawer memakai hari Broker yang sama; kosong = drawer mengambil sendiri
     price,
     chgPct: ym.regularMarketChangePercent ?? ((price - prev) / prev) * 100,
@@ -488,5 +573,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, IDX_UNIVERSE };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, smcContext, computeSmc, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE };
 }

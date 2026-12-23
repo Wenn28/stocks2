@@ -1055,3 +1055,6 @@ a.btn { text-decoration: none; }
 .history-table th, .history-table td { padding: 6px 4px; border-bottom: 1px solid var(--border-subtle); }
 .history-table .num { text-align: right; }
 
+
+/* Scanner SMC: aturan Scanner terpilih di atas tabel */
+.smc-rule { margin-top: 12px; font-size: 12px; color: var(--text-2); line-height: 1.5; }

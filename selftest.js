@@ -1,6 +1,6 @@
 // Cek kecil untuk perhitungan di public/data.js, PIN di api/, dan batch Alert di scripts/. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, IDX_UNIVERSE } = require('./public/data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeSmc, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE } = require('./public/data.js');
 
 // Broker Summary hari ke-1 sampai ke-2: net buy dan net sell terpisah, urut lembar bersih, avg = nilai bersih / lembar bersih
 const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) => ({ lots, value, gross, grossValue });
@@ -167,6 +167,23 @@ delete SCANNER_PARAMS.akm_pasif;
 
 const ds = buildIhsg({ meta: { chartPreviousClose: 99, regularMarketTime: 1 }, bars: flat }, '1M');
 assert.strictEqual(ds.series.length, ds.ma20.length);
+
+// Scanner SMC: CHoCH, Order Block, FVG bullish, dan filter nilai (swing 3 candle)
+{
+  const bar = (c, o = c) => ({ o, h: Math.max(o, c) + 1, l: Math.min(o, c) - 1, c, v: 1e8 });
+  const ids = (bars) => computeSmc(bars).map((h) => h.id);
+  // naik ke 120, turun tembus swing low (tren turun), naik lagi tembus 120 = CHoCH
+  const up = [100, 102, 104, 106, 108, 110, 112, 115, 120, 117, 114, 111, 108, 105, 102, 99, 96, 93, 90, 92, 94, 96, 98, 100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 121, 124, 126].map((c) => bar(c));
+  SCANNER_PARAMS[SMC_STRUCT.id] = { len: 3 };
+  assert.deepStrictEqual(ids(up), ['smc_choch']);
+  assert.deepStrictEqual(ids([...up, bar(120), bar(100), bar(92)]), ['smc_ob'], 'low turun menyentuh zona 89 sampai 91');
+  const flat = Array.from({ length: 35 }, () => bar(100));
+  assert.deepStrictEqual(ids([...flat, bar(110, 100), bar(105), bar(104)]), ['smc_fvg'], 'low masuk celah 101 sampai 104');
+  assert.deepStrictEqual(ids([...flat, bar(110, 100), bar(105), bar(100)]), [], 'wick ke bawah celah = tertutup');
+  assert.deepStrictEqual(ids(up.map((b) => ({ ...b, v: 1e6 }))), [], 'nilai transaksi < Rp1 miliar');
+  delete SCANNER_PARAMS[SMC_STRUCT.id];
+  for (const m of [SMC_STRUCT, ...SMC_SCANNERS]) assert.ok(m.params.every((p) => p.def >= p.min && p.def <= p.max), m.id);
+}
 
 // === PIN admin, endpoint data, batch Alert (Redis dan Telegram tiruan) ===
 const { pinOk, makeToken, authed } = require('./api/_lib.js');

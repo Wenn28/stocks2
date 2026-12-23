@@ -42,6 +42,10 @@
           <span>Scanner</span>
           <span class="nav-badge green tnum" id="navScannerCount"></span>
         </button>
+        <button class="nav-item" data-view="smc">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 17l5-5 4 3 8-9"/><path d="M15 6h5v5"/></svg>
+          <span>Scanner SMC</span>
+        </button>
       </nav>
 
       <div class="sidebar-widgets">
@@ -223,6 +227,39 @@
           <div class="studio-grid" id="studioGrid"></div>
         </section>
 
+        <!-- VIEW: SCANNER SMC -->
+        <section class="view-section" id="view-smc">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 style="font-size:18px;font-weight:700;">Scanner SMC</h2>
+                <p style="font-size:11.5px;color:var(--text-3);margin-top:2px;">Sinyal bullish Smart Money Concepts dari candle harian. Pilih satu untuk melihat Emiten yang lolos.</p>
+              </div>
+            </div>
+            <div class="scanner-tabs" id="smcTabs"></div>
+            <p class="smc-rule" id="smcRule"></p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+              <button type="button" class="btn btn-secondary" id="smcParams">Atur Scanner</button>
+              <button type="button" class="btn btn-secondary" id="smcStructParams">Atur Struktur</button>
+            </div>
+            <div class="table-wrap">
+              <table class="scanner-table">
+                <thead>
+                  <tr>
+                    <th>Emiten</th>
+                    <th class="right">Harga</th>
+                    <th class="right">Perubahan</th>
+                    <th>Ukuran Scanner</th>
+                    <th class="center">Watch</th>
+                  </tr>
+                </thead>
+                <tbody id="smcBody"></tbody>
+              </table>
+            </div>
+            <p class="muted-note" style="margin-top:10px;">Titik swing = high atau low yang tidak dilewati <span id="smcLenNote">5</span> candle sesudahnya. Hanya Emiten yang termuat (universe dan Watchlist) dengan nilai transaksi hari ini ≥ Rp1 miliar. Hasil Scanner bukan rekomendasi beli atau jual.</p>
+          </div>
+        </section>
+
         <!-- VIEW 3: WATCHLIST FULL PAGE -->
         <section class="view-section" id="view-watchlist">
           <div class="card">
@@ -268,6 +305,10 @@
       <button class="mnav-btn" data-view="scanner">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
         <span>Scanner</span>
+      </button>
+      <button class="mnav-btn" data-view="smc">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 17l5-5 4 3 8-9"/><path d="M15 6h5v5"/></svg>
+        <span>SMC</span>
       </button>
     </nav>
   </div>
