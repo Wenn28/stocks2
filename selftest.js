@@ -1,6 +1,6 @@
 // Cek kecil untuk perhitungan di public/data.js, PIN di api/, dan batch Alert di scripts/. Jalankan: npm test
 const assert = require('node:assert');
-const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeMava, MAVA_SCANNERS, MAVA_BM, IDX_UNIVERSE } = require('./public/data.js');
+const { trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeSmc, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE } = require('./public/data.js');
 
 // Broker Summary hari ke-1 sampai ke-2: net buy dan net sell terpisah, urut lembar bersih, avg = nilai bersih / lembar bersih
 const d = (lots, value, gross = Math.abs(lots), grossValue = Math.abs(value)) => ({ lots, value, gross, grossValue });
@@ -168,32 +168,21 @@ delete SCANNER_PARAMS.akm_pasif;
 const ds = buildIhsg({ meta: { chartPreviousClose: 99, regularMarketTime: 1 }, bars: flat }, '1M');
 assert.strictEqual(ds.series.length, ds.ma20.length);
 
-// Scanner MAVA: BM = candle hijau nilai >= 5x rata-rata 20 hari; SAV = Low hari BM; close < SAV = TBM
+// Scanner SMC: CHoCH, Order Block, FVG bullish, dan filter nilai (swing 3 candle)
 {
-  const day = (c, v, o = c) => ({ t: 0, o, h: Math.max(o, c) * 1.01, l: Math.min(o, c) * 0.99, c, v });
-  const base = Array.from({ length: 40 }, () => day(100, 1e7)); // nilai Rp1 miliar per hari
-  const bmDay = { t: 0, o: 100, h: 106, l: 99, c: 105, v: 1e8 }; // nilai Rp10,5 miliar, SAV 99
-  const ids = (bars) => computeMava(bars).map((h) => h.id);
-  assert.ok(ids([...base, bmDay]).includes('fca_jump'), 'nilai melompat 1 digit');
-  const quiet = [...base, bmDay, day(104, 3e6), day(104, 3e6)]; // Vol% 3, nilai Rp312 juta
-  assert.ok(ids(quiet).includes('under20_bm'));
-  assert.ok(ids(quiet).includes('days_after_bm'));
-  const broken = [...quiet, day(98, 3e6)]; // close di bawah SAV 99
-  assert.ok(!ids(broken).includes('under20_bm'), 'TBM tidak lolos #1');
-  assert.match(computeMava(broken).find((h) => h.id === 'days_after_bm').txt, /TBM/);
-  assert.ok(!ids([...base, day(104, 3e6)]).includes('days_after_bm'), 'tanpa BM');
-
-  // Parameter pengguna Scanner MAVA: mengubah angka mengubah hasil, rescan ikut menghitung ulang
-  SCANNER_PARAMS.under20_bm = { volPct: 2 };
-  assert.ok(!ids(quiet).includes('under20_bm'), 'Vol% 3 > batas pengguna 2');
-  const st = { bars: quiet, flow: { asing: quiet.map(() => 0), broker: {} }, hits: [], mava: [] };
-  delete SCANNER_PARAMS.under20_bm;
-  rescan([st]);
-  assert.ok(st.mava.some((h) => h.id === 'under20_bm'), 'rescan menghitung ulang MAVA');
-  SCANNER_PARAMS[MAVA_BM.id] = { kali: 20 }; // nilai BM 10,5x rata-rata
-  assert.ok(!ids(quiet).includes('days_after_bm'), 'pengali BM pengguna');
-  delete SCANNER_PARAMS[MAVA_BM.id];
-  for (const m of MAVA_SCANNERS) assert.ok(m.rule(paramsOf(m)) && m.params.every((p) => p.def >= p.min && p.def <= p.max), m.id);
+  const bar = (c, o = c) => ({ o, h: Math.max(o, c) + 1, l: Math.min(o, c) - 1, c, v: 1e8 });
+  const ids = (bars) => computeSmc(bars).map((h) => h.id);
+  // naik ke 120, turun tembus swing low (tren turun), naik lagi tembus 120 = CHoCH
+  const up = [100, 102, 104, 106, 108, 110, 112, 115, 120, 117, 114, 111, 108, 105, 102, 99, 96, 93, 90, 92, 94, 96, 98, 100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 121, 124, 126].map((c) => bar(c));
+  SCANNER_PARAMS[SMC_STRUCT.id] = { len: 3 };
+  assert.deepStrictEqual(ids(up), ['smc_choch']);
+  assert.deepStrictEqual(ids([...up, bar(120), bar(100), bar(92)]), ['smc_ob'], 'low turun menyentuh zona 89 sampai 91');
+  const flat = Array.from({ length: 35 }, () => bar(100));
+  assert.deepStrictEqual(ids([...flat, bar(110, 100), bar(105), bar(104)]), ['smc_fvg'], 'low masuk celah 101 sampai 104');
+  assert.deepStrictEqual(ids([...flat, bar(110, 100), bar(105), bar(100)]), [], 'wick ke bawah celah = tertutup');
+  assert.deepStrictEqual(ids(up.map((b) => ({ ...b, v: 1e6 }))), [], 'nilai transaksi < Rp1 miliar');
+  delete SCANNER_PARAMS[SMC_STRUCT.id];
+  for (const m of [SMC_STRUCT, ...SMC_SCANNERS]) assert.ok(m.params.every((p) => p.def >= p.min && p.def <= p.max), m.id);
 }
 
 // === PIN admin, endpoint data, batch Alert (Redis dan Telegram tiruan) ===

@@ -16,3 +16,4 @@ Satu batch GitHub Actions per hari bursa, dipicu cron-job.org pukul 18.30 WIB (j
 - Notifikasi hanya untuk Emiten yang lolos Akumulasi Pasif dan Beli Masif sekaligus, di dalam maupun di luar universe.
 - Hasil Scanner di luar universe memakai Parameter Scanner bawaan; parameter buatan Pengguna hanya berlaku untuk Emiten yang termuat di browser.
 - Perkiraan pemakaian: sekitar 2.900 kredit per bulan, ditambah sekitar 600 kredit pengambilan awal. Cek rilis data menambah 2 sampai 11 kredit per hari bursa.
+- Pembaruan 2026-12-23: kode Scanner Mava dihapus seluruhnya (halaman, aturan, Big Money, test). Ambil dari riwayat git bila dibutuhkan lagi.

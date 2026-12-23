@@ -411,202 +411,89 @@ function computeHits(ctx, minNilai = MIN_NILAI) {
 
 // Hitung ulang hits semua Emiten setelah parameter berubah.
 function rescan(stocks) {
-  for (const s of stocks) { s.hits = s.bctx ? computeHits(s.bctx) : []; s.mava = computeMava(s.bars); }
+  for (const s of stocks) { s.hits = s.bctx ? computeHits(s.bctx) : []; s.smc = computeSmc(s.bars); }
 }
 
-// === SCANNER MAVA ===
-// Aturan Scanner MAVA yang bisa dihitung dari bar harian Yahoo. Nomor mengikuti katalog MAVA.
-// Scanner MAVA yang butuh data server MAVA (SSV, Gold Think, BMX, VI, TQI, Order Block, sinyal BUY, pola chart)
-// atau data fundamental dan kepemilikan (EPS, SID, KSEI, float, underwriter) sengaja tidak dibuat.
-// shortcut: BM = candle hijau dengan nilai transaksi >= pengali x rata-rata nilai 20 hari sebelumnya; ambang asli MAVA ada di server dan tidak diketahui
-// Pengali dipakai bersama semua Scanner MAVA berbasis BM, jadi diatur terpisah dari parameter per Scanner.
-const MAVA_BM = { id: "mava_bm", name: "Big Money", params: [{ key: "kali", label: "Nilai transaksi minimal (kali rata-rata 20 hari)", def: 5, min: 1.5, max: 50, step: 0.5 }] };
-const JT = 1e6;
-const valueOf = (b) => b.c * b.v;
-const fmtRp = (n) => `Rp${n.toLocaleString("id-ID", { notation: "compact", maximumFractionDigits: 1 })}`;
-const signPct = (n) => `${n >= 0 ? "+" : ""}${fmtP(Math.round(n * 10) / 10)}%`;
-const digitJump = (v, base) => (v > 0 && base > 0 ? Math.max(0, Math.floor(Math.log10(v)) - Math.floor(Math.log10(base))) : 0);
-const hl2 = (bars, from, to) => (Math.max(...bars.slice(from, to).map((b) => b.h)) + Math.min(...bars.slice(from, to).map((b) => b.l))) / 2;
+// === SCANNER SMC ===
+// Sebagian Smart Money Concepts LuxAlgo (TradingView, CC BY-NC-SA 4.0), hanya sinyal bullish dari bar harian.
+// Tidak dibuat: EQH/EQL, Strong/Weak, Premium/Discount, PDH/PDL, filter confluence, struktur ganda internal/swing.
+// Ambang Order Block memakai Cumulative Mean Range (opsi LuxAlgo), bukan ATR 200: Emiten di luar universe hanya punya sekitar 60 bar.
+const SMC_STRUCT = { id: "smc_struct", name: "Struktur SMC", params: [{ key: "len", label: "Panjang swing (candle sesudah titik swing)", def: 5, min: 3, max: 50, step: 1 }] };
 
-// Semua angka yang dipakai aturan MAVA, dihitung sekali untuk hari bursa terakhir.
-function mavaContext(bars) {
-  const i = bars.length - 1, b = bars[i], prev = bars[i - 1];
-  const base = (k) => (k >= 20 ? avg(bars.slice(k - 20, k).map(valueOf)) : null);
-  const { kali } = paramsOf(MAVA_BM);
-  const isBm = (k) => base(k) != null && bars[k].c > bars[k].o && valueOf(bars[k]) >= kali * base(k);
-
-  // Hari BM terakhir dalam 400 bar; SAV = Low hari BM; TBM = ada close di bawah SAV sejak itu.
-  let bm = null;
-  for (let k = i; k >= Math.max(20, i - 400); k--) {
-    if (!isBm(k)) continue;
-    const sav = bars[k].l;
-    bm = {
-      days: i - k, sav, close: bars[k].c, value: valueOf(bars[k]), jump: digitJump(valueOf(bars[k]), base(k)),
-      volPct: (b.v / bars[k].v) * 100, tbm: bars.slice(k + 1).some((x) => x.c < sav),
-    };
-    break;
-  }
-  let bmCount = 0;
-  for (let k = Math.max(20, i - 251); k <= i; k++) if (isBm(k)) bmCount++;
-
-  // MFI 14 hari
-  let pos = 0, neg = 0;
-  for (let k = Math.max(1, i - 13); k <= i; k++) {
-    const tp = (bars[k].h + bars[k].l + bars[k].c) / 3, tpPrev = (bars[k - 1].h + bars[k - 1].l + bars[k - 1].c) / 3;
-    if (tp > tpPrev) pos += tp * bars[k].v; else if (tp < tpPrev) neg += tp * bars[k].v;
-  }
-  const mfi = neg === 0 ? 100 : 100 - 100 / (1 + pos / neg);
-
-  // POC: volume 126 hari dibagi 7 blok harga menurut close; POC = tengah blok terbesar.
-  const w = bars.slice(-126), lo = Math.min(...w.map((x) => x.l)), hi = Math.max(...w.map((x) => x.h));
-  const size = (hi - lo) / 7 || 1, vol = Array(7).fill(0);
-  for (const x of w) vol[Math.min(6, Math.floor((x.c - lo) / size))] += x.v;
-  const blk = vol.indexOf(Math.max(...vol));
-  const poc = lo + (blk + 0.5) * size, pocTop = lo + (blk + 1) * size;
-
-  // Ichimoku 9/26/52: Tenkan > Kijun, close > Kumo, Kumo hijau, Chikou > close 26 bar lalu.
-  let ichimoku = null;
-  if (i >= 26 + 52) {
-    const tenkan = (k) => hl2(bars, k - 8, k + 1), kijun = (k) => hl2(bars, k - 25, k + 1);
-    const spanA = (k) => (tenkan(k) + kijun(k)) / 2, spanB = (k) => hl2(bars, k - 51, k + 1);
-    const kumoTop = Math.max(spanA(i - 26), spanB(i - 26));
-    ichimoku = [tenkan(i) > kijun(i), b.c > kumoTop, spanA(i) > spanB(i), b.c > bars[i - 26].c].filter(Boolean).length;
-  }
-
-  return {
-    bars, i, b, prev, bm, bmCount, mfi, poc, pocTop,
-    value: valueOf(b), base: base(i), chg: ((b.c - prev.c) / prev.c) * 100,
-    low126: Math.min(...bars.slice(-126).map((x) => x.l)), low252: Math.min(...bars.slice(-252).map((x) => x.l)),
-    ichimoku,
-  };
+// Satu kali jalan dari bar pertama: titik swing, tembus struktur, Order Block dan FVG bullish yang masih hidup.
+function smcContext(bars, len) {
+  const events = [], obs = [], cmr = [];
+  let fvgs = [], os = 0, top = null, btm = null, trend = 0, cumRange = 0, cumDelta = 0;
+  bars.forEach((b, i) => {
+    cumRange += b.h - b.l;
+    cmr[i] = cumRange / Math.max(i, 1);
+    const topY1 = top ? top.y : 0, btmY1 = btm ? btm.y : 0; // level kemarin, untuk crossover
+    // Swing satu sisi: bar len hari lalu dibandingkan hanya dengan len bar sesudahnya
+    if (i >= len) {
+      const k = i - len, w = bars.slice(k + 1, i + 1), prevOs = os;
+      os = bars[k].h > Math.max(...w.map((x) => x.h)) ? 0 : bars[k].l < Math.min(...w.map((x) => x.l)) ? 1 : os;
+      if (os === 0 && prevOs !== 0) top = { y: bars[k].h, x: k, live: true };
+      if (os === 1 && prevOs !== 1) btm = { y: bars[k].l, x: k, live: true };
+    }
+    const prev = bars[i - 1];
+    if (prev && top?.live && b.c > top.y && prev.c <= topY1) {
+      events.push({ i, type: trend < 0 ? "CHoCH" : "BOS", y: top.y });
+      // Order Block: low terendah antara titik swing dan candle tembus, candle dengan range >= 2x rata-rata dilewati
+      let k = -1;
+      for (let j = i - 1; j > top.x; j--) if (bars[j].h - bars[j].l < cmr[j] * 2 && (k < 0 || bars[j].l < bars[k].l)) k = j;
+      if (k < 0) k = i - 1;
+      obs.push({ top: bars[k].h, btm: bars[k].l, at: i });
+      top.live = false;
+      trend = 1;
+    }
+    if (prev && btm?.live && b.c < btm.y && prev.c >= btmY1) { btm.live = false; trend = -1; }
+    for (let k = obs.length - 1; k >= 0; k--) if (b.c < obs[k].btm) obs.splice(k, 1); // close tembus bawah zona
+    // FVG: low hari ini di atas high 2 hari lalu, candle tengah close di atasnya dengan body > 2x rata-rata body
+    if (prev) {
+      const delta = ((prev.c - prev.o) / prev.o) * 100, a = bars[i - 2];
+      cumDelta += Math.abs(delta);
+      if (a && b.l > a.h && prev.c > a.h && delta > (cumDelta / i) * 2) fvgs.push({ top: b.l, btm: a.h, i });
+    }
+    fvgs = fvgs.filter((f) => b.l >= f.btm); // tertutup saat wick menyentuh batas bawah celah
+  });
+  return { events, obs, fvgs, trend };
 }
 
-// BM masih utuh: belum TBM dan close di atas SAV.
-const bmOk = (x) => x.bm && !x.bm.tbm && x.b.c >= x.bm.sav;
-const savDist = (x) => ((x.b.c - x.bm.sav) / x.bm.sav) * 100;
-const vsBm = (x) => ((x.b.c - x.bm.close) / x.bm.close) * 100;
-
-const pMava = (key, label, def, min, max, step = 1) => ({ key, label, def, min, max, step });
-const pVolPct = (def) => pMava("volPct", "Vol% maksimal", def, 1, 1000);
-const pMfi = pMava("mfi", "MFI minimal", 15, 0, 100);
-const pNilai = (def) => pMava("nilai", "Nilai transaksi hari ini minimal (Rp juta)", def, 0, 1000000);
-
-// params: nilai bawaan yang bisa diubah tiap pengguna. test(x, p) -> false atau { txt, key }; key besar = urutan atas.
-const MAVA_SCANNERS = [
-  {
-    num: 1, id: "under20_bm", name: "Under 20 After Big Money",
-    params: [pVolPct(20), pMfi, pMava("nilaiBm", "Nilai transaksi hari BM minimal (Rp juta)", 700, 0, 1000000), pNilai(200)],
-    rule: (p) => `BM masih utuh • Vol% ≤ ${fmtP(p.volPct)} • Close ≥ SAV • MFI ≥ ${fmtP(p.mfi)} • nilai BM ≥ Rp${fmtP(p.nilaiBm)} juta • nilai hari ini ≥ Rp${fmtP(p.nilai)} juta`,
-    test: (x, p) => bmOk(x) && x.bm.volPct <= p.volPct && x.mfi >= p.mfi && x.bm.value >= p.nilaiBm * JT && x.value >= p.nilai * JT
-      && { txt: `Vol% ${fmtP(Math.round(x.bm.volPct))} • ${signPct(savDist(x))} dari SAV`, key: -x.bm.volPct },
-  },
-  {
-    num: 4, id: "most_wanted", name: "Most Wanted",
-    params: [pVolPct(100), pMfi, pNilai(200)],
-    rule: (p) => `Versi longgar #1: BM masih utuh • Vol% ≤ ${fmtP(p.volPct)} • MFI ≥ ${fmtP(p.mfi)} • nilai hari ini ≥ Rp${fmtP(p.nilai)} juta`,
-    test: (x, p) => bmOk(x) && x.bm.volPct <= p.volPct && x.mfi >= p.mfi && x.value >= p.nilai * JT
-      && { txt: `Vol% ${fmtP(Math.round(x.bm.volPct))} • nilai ${fmtRp(x.value)}`, key: -x.bm.volPct },
-  },
-  {
-    num: 5, id: "days_after_bm", name: "Days After Big Money",
-    params: [],
-    rule: () => "Ada BM dalam 400 hari bursa • jarak hari dan selisih close terhadap close BM",
-    test: (x) => x.bm && { txt: `${x.bm.days} hari lalu • ${signPct(vsBm(x))} vs close BM${x.bm.tbm ? " • TBM" : ""}`, key: -x.bm.days },
-  },
-  ...[6, 7].map((num) => ({
-    num, id: num === 6 ? "above_bm_close" : "below_bm_close", name: `3 Days ${num === 6 ? ">" : "<"} BM Close`,
-    params: [pMava("dari", "Hari sejak BM, paling cepat", 3, 0, 400), pMava("sampai", "Hari sejak BM, paling lama", 10, 0, 400), pNilai(1000)],
-    rule: (p) => `${p.dari} sampai ${p.sampai} hari sejak BM • close ${num === 6 ? "di atas" : "di bawah"} close BM • close naik dari kemarin • close > SAV • volume naik • nilai ≥ Rp${fmtP(p.nilai)} juta`,
-    test: (x, p) => x.bm && x.bm.days >= p.dari && x.bm.days <= p.sampai && (num === 6 ? x.b.c > x.bm.close : x.b.c < x.bm.close)
-      && x.b.c > x.prev.c && x.b.c > x.bm.sav && x.b.v > x.prev.v && x.value >= p.nilai * JT
-      && { txt: `${x.bm.days} hari • ${signPct(vsBm(x))} vs close BM`, key: -x.bm.days },
+const pBaru = { key: "hari", label: "Terjadi dalam berapa hari bursa terakhir", def: 3, min: 1, max: 20, step: 1 };
+// test(x, p) -> false atau { txt, key }; key besar = urutan atas.
+const SMC_SCANNERS = [
+  ...["CHoCH", "BOS"].map((type) => ({
+    id: `smc_${type.toLowerCase()}`, name: `${type} Bullish`, params: [pBaru],
+    rule: (p) => `Close menembus swing high saat tren ${type === "CHoCH" ? "turun (tren berbalik naik)" : "naik (tren berlanjut)"} dalam ${p.hari} hari terakhir, dan tren masih naik`,
+    test: ({ events, trend, last }, p) => {
+      const e = events.findLast((x) => x.type === type);
+      return trend > 0 && e && last - e.i < p.hari && { txt: `${last - e.i} hari lalu • tembus ${fmtP(e.y)}`, key: -(last - e.i) };
+    },
   })),
   {
-    num: 8, id: "bm_repeat", name: "Big Money Berulang",
-    params: [pMava("kali", "Jumlah BM minimal", 2, 1, 50)],
-    rule: (p) => `BM muncul ${p.kali} kali atau lebih dalam 252 hari bursa`,
-    test: (x, p) => x.bmCount >= p.kali && { txt: `${x.bmCount}× BM dalam 252 hari`, key: x.bmCount },
-  },
-  {
-    num: 9, id: "lift_lock", name: "Lift & Lock",
-    params: [pMava("hari", "Hari sejak BM, paling lama", 20, 0, 400), pVolPct(100), pMfi, pNilai(200)],
-    rule: (p) => `BM ≤ ${p.hari} hari lalu dan masih utuh • Vol% ≤ ${fmtP(p.volPct)} • MFI ≥ ${fmtP(p.mfi)} • nilai hari ini ≥ Rp${fmtP(p.nilai)} juta • tanda lompatan digit nilai BM`,
-    test: (x, p) => bmOk(x) && x.bm.days <= p.hari && x.bm.volPct <= p.volPct && x.mfi >= p.mfi && x.value >= p.nilai * JT
-      && { txt: `${x.bm.jump ? `Nilai BM +${x.bm.jump} digit` : "Terkunci"} • ${x.bm.days} hari`, key: x.bm.jump * 100 - x.bm.days },
-  },
-  {
-    num: 11, id: "price_vol_up", name: "Price Rise + Volume Up",
-    params: [pMava("naik", "Kenaikan harga minimal (%)", 10, 0.5, 35, 0.5)],
-    rule: (p) => `Naik ≥ ${fmtP(p.naik)}% hari ini • volume ≥ volume kemarin`,
-    test: (x, p) => x.chg >= p.naik && x.b.v >= x.prev.v && { txt: `${signPct(x.chg)} • volume ${fmtP(Math.round((x.b.v / x.prev.v) * 10) / 10)}×`, key: x.chg },
-  },
-  {
-    num: 12, id: "fca_jump", name: "FCA Jump (Value Digit)",
-    params: [pMava("digit", "Lompatan digit minimal", 1, 1, 5)],
-    rule: (p) => `Nilai transaksi hari ini melompat ${p.digit} digit atau lebih dari rata-rata nilai 20 hari`,
-    test: (x, p) => digitJump(x.value, x.base) >= p.digit && { txt: `+${digitJump(x.value, x.base)} digit • ${fmtRp(x.value)}`, key: x.value / x.base },
-  },
-  {
-    num: 13, id: "gold_begin", name: "Gold Begin",
-    params: [pMava("hari", "Jendela hari", 20, 1, 126), pMava("kali", "Volume minimal (kali rata-rata 20 hari)", 10, 1, 100, 0.5), pMava("jarak", "Jarak maksimal dari low 126 hari (%)", 20, 0, 200)],
-    rule: (p) => `Dalam ${p.hari} hari ada candle volume ≥ ${fmtP(p.kali)}× rata-rata 20 hari di dekat low 126 hari (≤ ${fmtP(p.jarak)}%) • close belum di bawah low candle itu`,
-    test: ({ bars, i, b, low126 }, p) => {
-      for (let k = Math.max(20, i - p.hari + 1); k <= i; k++) {
-        const mult = bars[k].v / avg(bars.slice(k - 20, k).map((x) => x.v));
-        if (mult >= p.kali && bars[k].l <= low126 * (1 + p.jarak / 100) && b.c >= bars[k].l) {
-          return { txt: `Volume ${fmtP(Math.round(mult))}× • ${i - k} hari lalu`, key: mult };
-        }
-      }
-      return false;
+    id: "smc_ob", name: "Order Block Bullish", params: [],
+    rule: () => "Low hari ini turun menyentuh Order Block bullish (kemarin masih di atas zona), dan close belum menembus bawah zona",
+    test: ({ obs, bars, last }) => {
+      const ob = obs.findLast((o) => o.at < last && bars[last - 1].l > o.top && bars[last].l <= o.top);
+      return ob && { txt: `Zona ${fmtP(ob.btm)} sampai ${fmtP(ob.top)}`, key: ob.at };
     },
   },
   {
-    num: 15, id: "biografi_poc", name: "Biografi Volume (POC)",
-    params: [pMava("jarak", "Jarak maksimal dari POC (%)", 10, 0, 100, 0.5)],
-    rule: (p) => `Close dalam ±${fmtP(p.jarak)}% dari POC 126 hari (7 blok harga) • BM masih utuh`,
-    test: (x, p) => bmOk(x) && Math.abs((x.b.c - x.poc) / x.poc) <= p.jarak / 100
-      && { txt: `POC ${fmtP(Math.round(x.poc))} • ${signPct(((x.b.c - x.poc) / x.poc) * 100)}`, key: -Math.abs(x.b.c - x.poc) / x.poc },
-  },
-  {
-    num: 16, id: "poc_break", name: "POC Break",
-    params: [pMava("hari", "Tembus dalam berapa hari terakhir", 3, 1, 60)],
-    rule: (p) => `Close menembus batas atas blok POC dalam ${p.hari} hari terakhir dan masih di atasnya`,
-    test: ({ bars, i, b, pocTop }, p) => {
-      if (b.c <= pocTop) return false;
-      for (let k = i; k >= Math.max(1, i - p.hari + 1); k--) {
-        if (bars[k].c > pocTop && bars[k - 1].c <= pocTop) return { txt: `Tembus ${fmtP(Math.round(pocTop))} • ${i - k} hari lalu`, key: -(i - k) };
-      }
-      return false;
+    id: "smc_fvg", name: "FVG Bullish", params: [],
+    rule: () => "Low hari ini masuk Fair Value Gap bullish yang belum tertutup",
+    test: ({ fvgs, bars, last }) => {
+      const f = fvgs.findLast((x) => x.i < last && bars[last].l <= x.top);
+      return f && { txt: `Celah ${fmtP(f.btm)} sampai ${fmtP(f.top)} • ${last - f.i} hari lalu`, key: f.i };
     },
-  },
-  {
-    num: 17, id: "week52_low", name: "52 Week Low",
-    params: [pMava("jarak", "Jarak maksimal di atas low 52 minggu (%)", 20, 0, 500)],
-    rule: (p) => `Close 0% sampai ${fmtP(p.jarak)}% di atas low 52 minggu • BM masih utuh`,
-    test: (x, p) => {
-      const d = ((x.b.c - x.low252) / x.low252) * 100;
-      return bmOk(x) && d <= p.jarak && { txt: `${signPct(d)} dari low 52 minggu`, key: -d };
-    },
-  },
-  {
-    num: 20, id: "ichimoku", name: "Ichimoku Kinko Hyo",
-    params: [pMava("syarat", "Syarat terpenuhi minimal", 3, 1, 4)],
-    rule: (p) => `BUY = 4 syarat: Tenkan > Kijun, close > Kumo, Kumo hijau, Chikou > close 26 hari lalu • tampil bila ≥ ${p.syarat} syarat`,
-    test: (x, p) => x.ichimoku >= p.syarat && { txt: `${x.ichimoku === 4 ? "BUY" : x.ichimoku === 3 ? "Hampir BUY" : "Sebagian"} (${x.ichimoku}/4)`, key: x.ichimoku },
-  },
-  {
-    num: 30, id: "top_rank", name: "Top Rank",
-    params: [],
-    rule: () => "Semua Emiten, urut nilai transaksi hari ini",
-    test: (x) => ({ txt: fmtRp(x.value), key: x.value }),
   },
 ];
 
-// Scanner MAVA yang diloloskan Emiten pada hari bursa terakhir: [{ id, txt, key }].
-function computeMava(bars) {
-  if (bars.length < 30) return [];
-  const x = mavaContext(bars);
-  return MAVA_SCANNERS.flatMap((sc) => {
+// Scanner SMC yang diloloskan pada hari bursa terakhir: [{ id, txt, key }]. Filter nilai sama dengan Scanner Broker.
+function computeSmc(bars) {
+  const last = bars.length - 1;
+  if (last < 30 || !(bars[last].c * bars[last].v >= MIN_NILAI)) return [];
+  const x = { ...smcContext(bars, paramsOf(SMC_STRUCT).len), bars, last };
+  return SMC_SCANNERS.flatMap((sc) => {
     const r = sc.test(x, paramsOf(sc));
     return r ? [{ id: sc.id, ...r }] : [];
   });
@@ -622,7 +509,7 @@ function buildStock(meta, { meta: ym, bars }, days = []) {
   return Object.assign(meta, {
     flash: meta.price == null ? 0 : Math.sign(price - meta.price), // arah perubahan sejak muat sebelumnya
     name: ym.shortName || ym.longName || meta.name || meta.ticker,
-    bars, bctx, hits: bctx ? computeHits(bctx) : [], mava: computeMava(bars),
+    bars, bctx, hits: bctx ? computeHits(bctx) : [], smc: computeSmc(bars),
     brokerLoad: days.length ? { days, at: Date.now() } : undefined, // drawer memakai hari Broker yang sama; kosong = drawer mengambil sendiri
     price,
     chgPct: ym.regularMarketChangePercent ?? ((price - prev) / prev) * 100,
@@ -686,5 +573,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, MAVA_SCANNERS, MAVA_BM, computeMava, IDX_UNIVERSE };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, smcContext, computeSmc, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE };
 }
