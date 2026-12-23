@@ -423,7 +423,7 @@ const SMC_STRUCT = { id: "smc_struct", name: "Struktur SMC", params: [{ key: "le
 // Satu kali jalan dari bar pertama: titik swing, tembus struktur, Order Block dan FVG bullish yang masih hidup.
 function smcContext(bars, len) {
   const events = [], obs = [], cmr = [];
-  let fvgs = [], os = 0, top = null, btm = null, trend = 0, cumRange = 0, cumDelta = 0;
+  let fvgs = [], os = 0, top = null, btm = null, trend = 0, cumRange = 0, cumDelta = 0, up = bars[0]?.h, dn = bars[0]?.l;
   bars.forEach((b, i) => {
     cumRange += b.h - b.l;
     cmr[i] = cumRange / Math.max(i, 1);
@@ -432,9 +432,10 @@ function smcContext(bars, len) {
     if (i >= len) {
       const k = i - len, w = bars.slice(k + 1, i + 1), prevOs = os;
       os = bars[k].h > Math.max(...w.map((x) => x.h)) ? 0 : bars[k].l < Math.min(...w.map((x) => x.l)) ? 1 : os;
-      if (os === 0 && prevOs !== 0) top = { y: bars[k].h, x: k, live: true };
-      if (os === 1 && prevOs !== 1) btm = { y: bars[k].l, x: k, live: true };
+      if (os === 0 && prevOs !== 0) top = { y: bars[k].h, x: k, live: true }, up = bars[k].h;
+      if (os === 1 && prevOs !== 1) btm = { y: bars[k].l, x: k, live: true }, dn = bars[k].l;
     }
+    up = Math.max(up, b.h); dn = Math.min(dn, b.l); // rentang Premium/Discount: ekstrem sejak titik swing terakhir
     const prev = bars[i - 1];
     if (prev && top?.live && b.c > top.y && prev.c <= topY1) {
       events.push({ i, type: trend < 0 ? "CHoCH" : "BOS", y: top.y });
@@ -456,9 +457,11 @@ function smcContext(bars, len) {
     }
     fvgs = fvgs.filter((f) => b.l >= f.btm); // tertutup saat wick menyentuh batas bawah celah
   });
-  return { events, obs, fvgs, trend };
+  return { events, obs, fvgs, trend, up, dn };
 }
 
+// Posisi close dalam rentang swing, 0 = low, 100 = high; rentang nol dianggap bukan Discount.
+const discountPos = ({ up, dn }, c) => (up > dn ? ((c - dn) / (up - dn)) * 100 : 100);
 const pBaru = { key: "hari", label: "Terjadi dalam berapa hari bursa terakhir", def: 3, min: 1, max: 20, step: 1 };
 // test(x, p) -> false atau { txt, key }; key besar = urutan atas.
 const SMC_SCANNERS = [
@@ -471,11 +474,13 @@ const SMC_SCANNERS = [
     },
   })),
   {
-    id: "smc_ob", name: "Order Block Bullish", params: [],
-    rule: () => "Low hari ini turun menyentuh Order Block bullish (kemarin masih di atas zona), dan close belum menembus bawah zona",
-    test: ({ obs, bars, last }) => {
-      const ob = obs.findLast((o) => o.at < last && bars[last - 1].l > o.top && bars[last].l <= o.top);
-      return ob && { txt: `Zona ${fmtP(ob.btm)} sampai ${fmtP(ob.top)}`, key: ob.at };
+    id: "smc_ob", name: "Order Block Bullish",
+    params: [{ key: "diskon", label: "Posisi close maksimal dalam rentang swing (%), 0 = low, 100 = high", def: 25, min: 1, max: 100, step: 1 }],
+    rule: (p) => `Low hari ini turun menyentuh Order Block bullish (kemarin masih di atas zona), close belum menembus bawah zona, dan close di zona Discount (≤ ${fmtP(p.diskon)}% rentang swing)`,
+    test: ({ obs, bars, last, up, dn }, p) => {
+      const pos = discountPos({ up, dn }, bars[last].c);
+      const ob = pos <= p.diskon && obs.findLast((o) => o.at < last && bars[last - 1].l > o.top && bars[last].l <= o.top);
+      return ob && { txt: `Zona ${fmtP(ob.btm)} sampai ${fmtP(ob.top)} • posisi ${Math.round(pos)}%`, key: -pos };
     },
   },
   {
@@ -581,5 +586,5 @@ async function loadIhsg(tf) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, lastSession, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, smcContext, computeSmc, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE };
+  module.exports = { parseChart, trimmedMean, rvolAt, outcome, evaluate, SCANNERS, ALL_SCANNERS, SCANNER_PARAMS, paramsOf, computeHits, rescan, buildStock, buildIhsg, lastSession, brokerAvgPrice, brokerSummary, brokerFlow, emptyBrokerDays, brokerCtx, consistentBuyers, maAt, dominantBrokers, computeProbabilities, smcContext, computeSmc, discountPos, SMC_SCANNERS, SMC_STRUCT, IDX_UNIVERSE };
 }

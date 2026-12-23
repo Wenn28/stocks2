@@ -183,6 +183,9 @@ assert.strictEqual(ds.series.length, ds.ma20.length);
   SCANNER_PARAMS[SMC_STRUCT.id] = { len: 3 };
   assert.deepStrictEqual(ids(up), ['smc_choch']);
   assert.deepStrictEqual(ids([...up, bar(120), bar(100), bar(92)]), ['smc_ob'], 'low turun menyentuh zona 89 sampai 91');
+  SCANNER_PARAMS.smc_ob = { diskon: 5 }; // close 92 ada di posisi 8% rentang 89 sampai 127
+  assert.deepStrictEqual(ids([...up, bar(120), bar(100), bar(92)]), [], 'di atas batas Discount tidak lolos');
+  delete SCANNER_PARAMS.smc_ob;
   const flat = Array.from({ length: 35 }, () => bar(100));
   assert.deepStrictEqual(ids([...flat, bar(110, 100), bar(105), bar(104)]), ['smc_fvg'], 'low masuk celah 101 sampai 104');
   assert.deepStrictEqual(ids([...flat, bar(110, 100), bar(105), bar(100)]), [], 'wick ke bawah celah = tertutup');
@@ -193,6 +196,9 @@ assert.strictEqual(ds.series.length, ds.ma20.length);
   assert.deepStrictEqual([near(90).inside, near(92).inside, near(95)], [true, false, null], 'di zona, dekat, terlalu jauh');
   assert.ok(Math.abs(near(92).gap - (1 / 91) * 100) < 1e-9);
   assert.strictEqual(near(88.5), null, 'close di bawah zona: OB hilang');
+  SCANNER_PARAMS.smc_ob = { diskon: 5 }; // close 92 di posisi 8% rentang swing
+  assert.strictEqual(near(92), null, 'Siang: di atas batas Discount tidak dikirim');
+  delete SCANNER_PARAMS.smc_ob;
   const r = (ticker, c, ob) => ({ ticker, close: c, chg: -1.5, ob: { btm: 89, top: 91, ...ob } });
   assert.strictEqual(buildSiang([r('AAA', 90, { inside: true, gap: -1 }), r('BBB', 92, { inside: false, gap: 1.1 })], 'Rabu, 23 Des, 10.15 WIB')[0],
     '🔔 SMC Siang: Dekat Bullish OB\nRabu, 23 Des, 10.15 WIB\n\n📍 Di dalam zona (1)\n#AAA · Rp90 (-1,50%)\n   Zona OB Rp89 sampai Rp91\n\n👀 Dekat zona, maks 2% di atas (1)\n#BBB · Rp92 (-1,50%)\n   Zona OB Rp89 sampai Rp91 · jarak 1,1%\n\nTotal: 2 Emiten');

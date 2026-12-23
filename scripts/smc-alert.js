@@ -3,7 +3,7 @@
 //   npm run smc -- siang   tiap 15 menit jam bursa: harga di dalam atau maksimal 2% di atas Bullish Order Block
 //   npm run smc -- malam   setelah bursa tutup: semua sinyal SMC bullish hari itu (OB, CHoCH, BOS, FVG)
 // Kirim bila TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID terisi, selain itu pesan hanya dicetak.
-const { smcContext, computeSmc, paramsOf, SMC_STRUCT } = require('../public/data.js');
+const { smcContext, computeSmc, discountPos, paramsOf, SMC_STRUCT, SMC_SCANNERS } = require('../public/data.js');
 const { redis, tg } = require('../api/_lib.js');
 
 const NEAR_PCT = 2; // "dekat" = close maksimal 2% di atas batas atas zona
@@ -37,10 +37,11 @@ async function yahooBars(ticker) {
 }
 
 // Bullish OB yang masih hidup dan terbentuk sebelum hari ini, dengan close hari ini di dalamnya
-// atau maksimal NEAR_PCT di atasnya. Zona terdekat di bawah harga dipilih. null bila tidak ada.
+// atau maksimal NEAR_PCT di atasnya, dan close di zona Discount (sama dengan Scanner OB). Zona terdekat di bawah harga dipilih. null bila tidak ada.
 function nearOb(bars) {
-  const last = bars.length - 1, c = bars[last].c;
-  const ob = smcContext(bars, paramsOf(SMC_STRUCT).len).obs
+  const last = bars.length - 1, c = bars[last].c, x = smcContext(bars, paramsOf(SMC_STRUCT).len);
+  if (discountPos(x, c) > paramsOf(SMC_SCANNERS.find((s) => s.id === 'smc_ob')).diskon) return null;
+  const ob = x.obs
     .filter((o) => o.at < last && c >= o.btm && c <= o.top * (1 + NEAR_PCT / 100))
     .sort((a, b) => b.top - a.top)[0];
   return ob ? { ...ob, inside: c <= ob.top, gap: ((c - ob.top) / ob.top) * 100 } : null;
