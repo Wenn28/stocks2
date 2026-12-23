@@ -187,6 +187,19 @@ assert.strictEqual(ds.series.length, ds.ma20.length);
   assert.deepStrictEqual(ids([...flat, bar(110, 100), bar(105), bar(104)]), ['smc_fvg'], 'low masuk celah 101 sampai 104');
   assert.deepStrictEqual(ids([...flat, bar(110, 100), bar(105), bar(100)]), [], 'wick ke bawah celah = tertutup');
   assert.deepStrictEqual(ids(up.map((b) => ({ ...b, v: 1e6 }))), [], 'nilai transaksi < Rp1 miliar');
+  // Notifikasi SMC siang: close di dalam zona OB 89 sampai 91, atau maksimal 2% di atasnya
+  const { nearOb, buildSiang, buildMalam } = require('./scripts/smc-alert.js');
+  const near = (c) => nearOb([...up, bar(120), bar(100), bar(c)]);
+  assert.deepStrictEqual([near(90).inside, near(92).inside, near(95)], [true, false, null], 'di zona, dekat, terlalu jauh');
+  assert.ok(Math.abs(near(92).gap - (1 / 91) * 100) < 1e-9);
+  assert.strictEqual(near(88.5), null, 'close di bawah zona: OB hilang');
+  const r = (ticker, c, ob) => ({ ticker, close: c, chg: -1.5, ob: { btm: 89, top: 91, ...ob } });
+  assert.strictEqual(buildSiang([r('AAA', 90, { inside: true, gap: -1 }), r('BBB', 92, { inside: false, gap: 1.1 })], 'Rabu, 23 Des, 10.15 WIB')[0],
+    '🔔 SMC Siang: Dekat Bullish OB\nRabu, 23 Des, 10.15 WIB\n\n📍 Di dalam zona (1)\n#AAA · Rp90 (-1,50%)\n   Zona OB Rp89 sampai Rp91\n\n👀 Dekat zona, maks 2% di atas (1)\n#BBB · Rp92 (-1,50%)\n   Zona OB Rp89 sampai Rp91 · jarak 1,1%\n\nTotal: 2 Emiten');
+  const m = buildMalam([{ ticker: 'AAA', close: 92, chg: 2, smc: [{ id: 'smc_ob', txt: 'Zona 89 sampai 91' }, { id: 'smc_choch', txt: 'tembus 120' }] }], 'Rabu, 23 Des 2026');
+  assert.strictEqual(m[0], '🌙 SMC Malam: Bullish Hari Ini\nRabu, 23 Des 2026\n\n🧲 Retrace ke Bullish OB (1)\n#AAA · Rp92 (+2,00%)\n   Zona 89 sampai 91\n\n🔄 CHoCH Bullish (tren berbalik naik) (1)\n#AAA · Rp92 (+2,00%)\n   tembus 120\n\nTotal: 1 Emiten');
+  const big = buildSiang(Array.from({ length: 120 }, (_, k) => r(`T${k}`, 90, { inside: true })), 'x');
+  assert.ok(big.length > 1 && big.every((x) => x.length <= 4096) && big[1].startsWith('🔔 SMC Siang: Dekat Bullish OB (lanjutan)'));
   delete SCANNER_PARAMS[SMC_STRUCT.id];
   for (const m of [SMC_STRUCT, ...SMC_SCANNERS]) assert.ok(m.params.every((p) => p.def >= p.min && p.def <= p.max), m.id);
 }

@@ -1,0 +1,26 @@
+name: Notifikasi SMC siang
+
+# Dipicu cron-job.org tiap 15 menit pada jam bursa (jadwal GitHub bisa terlambat berjam-jam).
+# Body: {"ref":"main"}. Harga dari Yahoo, tidak memakan kredit Sectors.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: smc
+  cancel-in-progress: false
+
+jobs:
+  siang:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run smc -- siang
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}
+          KV_REST_API_TOKEN: ${{ secrets.KV_REST_API_TOKEN }}

@@ -4,6 +4,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node selftest.js",
-    "sync": "node --env-file-if-exists=.env scripts/sync.js"
+    "sync": "node --env-file-if-exists=.env scripts/sync.js",
+    "smc": "node --env-file-if-exists=.env scripts/smc-alert.js"
   }
 }
