@@ -1303,3 +1303,13 @@ if (tokenValid()) {
 }
 tickMarket();
 setInterval(tickMarket, 1000);
+
+// IHSG dan kotak atas dari Yahoo (tanpa kredit Sectors) diperbarui tiap menit selama jam bursa,
+// supaya halaman yang dibuka sebelum data pagi masuk tidak tertahan di data kemarin.
+const wibClock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+setInterval(async () => {
+  const [day, hm] = wibClock.format(new Date()).split(" ");
+  if (document.hidden || !tokenValid() || day === "Sat" || day === "Sun" || hm < "09:00" || hm > "16:20") return;
+  const tf = state.tf;
+  await Promise.all([loadIhsg(tf).then(() => { if (state.tf === tf) renderIHSGChart(null); }, () => {}), refreshTopTickers()]);
+}, 60_000);
