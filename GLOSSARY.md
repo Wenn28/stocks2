@@ -100,6 +100,10 @@ _Avoid_: Avg masif, borong
 Scanner untuk Emiten yang mendapat net sell dari satu Broker, atau dari satu Kelompok Broker milik pengguna, sebesar 20% atau lebih dari Volume Harian dalam satu hari bursa.
 _Avoid_: Guyur, buang masif
 
+**Akumulasi Belum Naik**:
+Scanner untuk Emiten yang sudah diakumulasi tetapi harganya belum lari. Lolos bila memenuhi sedikitnya satu dari tiga kategori, dan Emiten yang memenuhi lebih banyak kategori ditampilkan lebih dulu: (1) Asing, Net Asing positif 10 hari bursa berturut-turut; (2) Bandar 1, net buy Bandar 1 minimal 10% dari Volume Harian total selama semua hari bursa yang tersimpan; (3) Pasif, lolos Akumulasi Pasif. Harga Rata-rata Transaksi hari ini paling tinggi 5% di atas Harga Rata-rata Transaksi hari pertama periode kategori itu; harga di bawahnya tetap lolos. Dikabarkan dalam Notifikasi terpisah.
+_Avoid_: Belum terbang, harga murah, undervalued
+
 **Spring**:
 Scanner pola Wyckoff: harga menembus support range 20 hari bursa, lalu close kembali di atasnya pada hari yang sama atau hari bursa berikutnya.
 _Avoid_: False breakdown, shakeout

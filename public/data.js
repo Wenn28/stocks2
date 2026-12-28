@@ -175,7 +175,7 @@ const pHari = (def, max, label = "Jumlah hari bursa") => ({ key: "hari", label, 
 const pAvg = { key: "avgHari", label: "Hari Harga Rata-rata Broker", def: 20, min: 1, max: 30, step: 1 };
 
 // Semua Scanner yang pernah dibuat. Hanya ACTIVE yang berjalan; sisanya disembunyikan (ADR 0006), kodenya disimpan.
-const ACTIVE = ["akm_pasif", "dis_pasif", "beli_masif", "jual_masif"];
+const ACTIVE = ["akm_pasif", "dis_pasif", "beli_masif", "jual_masif", "akm_belum"];
 const ALL_SCANNERS = [
   {
     id: "lonjakan", name: "Lonjakan Volume",
@@ -292,6 +292,20 @@ const ALL_SCANNERS = [
       test: (ctx, i, p) => brokerWhere(ctx, i, (d) => (buy ? d[i].lots : -d[i].lots) >= (p.persen / 100) * ctx.bars[i].v),
     };
   }),
+  {
+    id: "akm_belum", name: "Akumulasi Belum Naik",
+    params: [
+      { key: "asingHari", label: "Hari net buy asing berturut-turut", def: 10, min: 1, max: 30, step: 1 },
+      { key: "bandarPct", label: "Net buy Bandar 1 minimal (% volume periode)", def: 10, min: 1, max: 100, step: 1 },
+      { key: "naik", label: "Kenaikan harga maksimal dari awal periode (%)", def: 5, min: 0, max: 50, step: 0.5 },
+      pAvg,
+    ],
+    rule: (p) => `Asing net buy ${p.asingHari} hari berturut-turut, Bandar 1 net buy ≥ ${fmtP(p.bandarPct)}% volume, atau lolos Akumulasi Pasif; harga naik ≤ ${fmtP(p.naik)}% dari awal periodenya`,
+    test: (ctx, i, p) => {
+      const cats = belumNaikCats(ctx, i, p);
+      return cats.length > 0 && { broker: cats.find((x) => x.broker)?.broker, cats };
+    },
+  },
 ];
 const SCANNERS = ALL_SCANNERS.filter((sc) => ACTIVE.includes(sc.id));
 
@@ -313,6 +327,24 @@ function brokerWhere({ flow }, i, ok) {
   if (!hits.length) return false;
   hits.sort((a, b) => Math.abs(b[1][i].lots) - Math.abs(a[1][i].lots));
   return { broker: hits[0][0] };
+}
+
+// Kategori Akumulasi Belum Naik yang terpenuhi di hari ke-i (GLOSSARY): [{ key, name, base, chg, broker? }].
+// base = Harga Rata-rata Transaksi hari pertama periode akumulasi; chg = kenaikan dari base (%), boleh negatif.
+function belumNaikCats(ctx, i, p) {
+  const { bars, flow } = ctx, out = [];
+  const add = (key, name, from, broker) => {
+    const base = bars.slice(from, i + 1).find((b) => b.c != null)?.c; // hari awal tanpa transaksi: c masih null
+    const chg = base ? ((bars[i].c - base) / base) * 100 : Infinity;
+    if (chg <= p.naik) out.push({ key, name, base, chg, ...(broker && { broker }) });
+  };
+  const from = i - p.asingHari + 1;
+  if (from >= 0 && allSigns(flow.asing.slice(from, i + 1), 1)) add("asing", "Asing", from); // null (asing belum rilis) memutus deret
+  const s = brokerSummary(ctx, 0, i), top = s.buy[0]; // Bandar 1: net buy terbanyak selama semua hari tersimpan
+  if (top && top.lots >= (p.bandarPct / 100) * s.volume) add("bandar", "Bandar 1", 0, top.code);
+  const pasif = ALL_SCANNERS.find((x) => x.id === "akm_pasif"), pp = paramsOf(pasif), r = pasif.test(ctx, i, pp);
+  if (r) add("pasif", "Pasif", i - pp.hari + 1, r.broker);
+  return out;
 }
 
 // Jendela hari terakhir sepi: RVOL rata-rata di bawah batas dan harga bergerak di bawah batas.
@@ -404,6 +436,7 @@ function computeHits(ctx, minNilai = MIN_NILAI) {
       hit.avgPrice = brokerAvgPrice(flow.broker[r.broker], last, p.avgHari);
       hit.avgHari = p.avgHari;
     }
+    if (r.cats) hit.cats = r.cats;
     hits.push(hit);
   }
   return hits;
