@@ -820,10 +820,16 @@ const visibleHits = (s) => s.hits.filter((h) => !state.hiddenScanners.includes(h
 // Tanpa harga penutupan: harga = Harga Rata-rata Transaksi, perubahan tidak diketahui sampai drawer dibuka.
 const batchRows = () => (state.scan?.rows || []).filter((r) => !findStock(r.ticker))
   .map((r) => ({ ...r, price: r.avgPrice, chgPct: null, spark: null, rvol: null, avgOnly: true }));
-const stocksFor = (id) => [...getAllStocks(), ...batchRows()].filter((s) => (id === "all" ? visibleHits(s).length : s.hits.some((h) => h.id === id)));
+// Akumulasi Belum Naik: Emiten yang lolos lebih banyak kategori di atas.
+const catCount = (s) => s.hits.find((h) => h.id === "akm_belum")?.cats?.length ?? 0;
+const stocksFor = (id) => {
+  const rows = [...getAllStocks(), ...batchRows()].filter((s) => (id === "all" ? visibleHits(s).length : s.hits.some((h) => h.id === id)));
+  return id === "akm_belum" ? rows.sort((a, b) => catCount(b) - catCount(a)) : rows;
+};
 const PARAM_NOTE = "Emiten di luar 45 Emiten pantauan dipindai batch malam dengan parameter bawaan.";
 
 function hitLabel(h) {
+  if (h.cats) return `<span class="badge badge-blue">${h.name}: ${h.cats.map((c) => c.name).join(" + ")}</span>`;
   const broker = h.broker ? ` (${h.broker}, avg ${h.avgHari} hari ${h.avgPrice == null ? "-" : fmtNum(h.avgPrice)})` : "";
   return `<span class="badge badge-blue">${h.name}${broker}</span>`;
 }
@@ -940,7 +946,9 @@ function renderStudioGrid() {
       : rows.slice(0, 6).map((r) => {
           const hit = r.hits.find((h) => h.id === sc.id);
           const inWl = state.watchlistTickers.includes(r.ticker);
-          const metric = hit.broker
+          const metric = hit.cats
+            ? `<span class="tnum" style="font-weight:700;">${hit.cats.length} kategori</span>${hit.cats.map((c) => `<span class="muted-note tnum">${c.name}${c.broker ? ` ${c.broker}` : ""} ${fmtPct(c.chg)} dari ${fmtNum(c.base)}</span>`).join("")}`
+            : hit.broker
             ? `<span class="tnum" style="font-weight:700;">${hit.broker} • avg ${hit.avgPrice == null ? "-" : fmtNum(hit.avgPrice)}</span><span class="muted-note">avg ${hit.avgHari} hari</span><span class="muted-note tnum">net hari ini ${signed(hit.brokerLots / 100, fmtCompact)} lot</span>`
             : `<span class="tnum" style="font-weight:700;">RVOL ${r.rvol == null ? "-" : fmtNum(r.rvol, 1)}</span><span class="muted-note tnum">${fmtCompact(r.volume)} lbr</span>`;
           return `<div class="studio-row">
@@ -1055,7 +1063,7 @@ function renderSmc() {
 document.getElementById("smcParams").addEventListener("click", () => openParamsModal(state.smcTab));
 document.getElementById("smcStructParams").addEventListener("click", () => openParamsModal(SMC_STRUCT.id));
 
-const SCANNER_METRIC = (sc) => (["akm_asing", "dis_asing", "lonjakan", "nilai_besar", "spring", "sos", "wyckoff"].includes(sc.id) ? "RVOL" : "BROKER");
+const SCANNER_METRIC = (sc) => (sc.id === "akm_belum" ? "KATEGORI" : ["akm_asing", "dis_asing", "lonjakan", "nilai_besar", "spring", "sos", "wyckoff"].includes(sc.id) ? "RVOL" : "BROKER");
 
 // === GLOBAL SEARCH ===
 const searchInput = document.getElementById("globalSearch");

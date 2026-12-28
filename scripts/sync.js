@@ -4,6 +4,7 @@
 // 2. Harga harian 45 Emiten universe (1 kredit per Emiten per 90 hari) -> Redis daily:<KODE>
 // 3. Scanner aktif untuk seluruh BEI dengan Parameter Scanner bawaan -> Redis scan:latest
 // 4. Notifikasi ke Grup Telegram untuk Emiten yang lolos Akumulasi Pasif dan Beli Masif sekaligus.
+// 5. Notifikasi terpisah untuk Emiten yang lolos Akumulasi Belum Naik.
 //   npm run sync    kirim bila TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID terisi, selain itu pesan hanya dicetak
 const { brokerCtx, computeHits, brokerSummary, IDX_UNIVERSE } = require('../public/data.js');
 const { redis, tg, sectors, dailyBars } = require('../api/_lib.js');
@@ -202,7 +203,7 @@ async function waitForData(today, now, wait, log) {
 async function run({ wait = sleep, log = console.log, now = Date.now() } = {}) {
   // Sebelum 16.00 WIB dihitung hari sebelumnya: jadwal GitHub bisa terlambat sampai lewat tengah malam.
   const today = dayWib(now - 16 * 3_600_000);
-  const skip = { skipped: true, brokerDates: 0, emiten: 0, scanRows: 0, failed: [], notified: 0, messages: 0 };
+  const skip = { skipped: true, brokerDates: 0, emiten: 0, scanRows: 0, failed: [], notified: 0, belumNotified: 0, messages: 0 };
   const [done] = await redis(['GET', 'sync:done']);
   if (done === today) {
     log(`${today}: batch sudah selesai, dilewati tanpa memakai kredit.`);
@@ -268,12 +269,19 @@ async function batch(today, wait, log) {
     });
   }
   if (last) await redis(['SET', 'scan:latest', JSON.stringify({ date: last, rows })]);
-  const result = { brokerDates: newDates.length, emiten: keep.length, scanRows: rows.length, failed, notified: 0, messages: 0 };
-
-  // 4. Notifikasi
-  const cands = rows.filter((r) => NOTIFY.every((id) => r.hits.some((h) => h.id === id)));
-  if (!cands.length) return result;
+  const result = { brokerDates: newDates.length, emiten: keep.length, scanRows: rows.length, failed };
   const send = !!(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID);
+
+  // 4. Notifikasi Pasif + Masif, lalu 5. Notifikasi Akumulasi Belum Naik dalam pesan terpisah
+  const main = await notifyMain(rows, last, blobs, daily, sectorOf, failed, send, wait, log);
+  const belum = await notifyBelum(rows, last, send, log);
+  return { ...result, ...main, belumNotified: belum.notified, messages: main.messages + belum.messages };
+}
+
+async function notifyMain(rows, last, blobs, daily, sectorOf, failed, send, wait, log) {
+  const none = { notified: 0, messages: 0 };
+  const cands = rows.filter((r) => NOTIFY.every((id) => r.hits.some((h) => h.id === id)));
+  if (!cands.length) return none;
   let fresh = cands, keys = [];
   if (send) {
     // Anti-spam: satu Emiten sekali per hari bursa. SET NX tanpa "OK" = sudah terkirim.
@@ -295,22 +303,66 @@ async function batch(today, wait, log) {
       msgRows.push({ ...r, sector: sectorOf[r.ticker], close: r.avgPrice, chgPct: 0, high: r.avgPrice, low: r.avgPrice }); // tetap dikabarkan dengan Harga Rata-rata Transaksi
     }
   }
-  if (!msgRows.length) return result;
+  if (!msgRows.length) return none;
   const dateLabel = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }).format(Date.parse(`${last}T02:00:00Z`));
-  const msgs = buildAlerts(msgRows, dateLabel);
+  return { notified: msgRows.length, messages: await sendAll(buildAlerts(msgRows, dateLabel), send, keys, log) };
+}
+
+// Kirim ke Grup Telegram, atau hanya cetak bila bot belum diisi.
+async function sendAll(msgs, send, keys, log) {
   if (!send) {
     log('TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum diisi: pesan hanya dicetak.');
     msgs.forEach((m) => log(`\n${m}`));
-  } else {
-    for (const text of msgs) {
-      const r = await tg('sendMessage', { chat_id: process.env.TELEGRAM_CHAT_ID, text, link_preview_options: { is_disabled: true } });
-      if (!r.ok) {
-        await redis(['DEL', ...keys]); // gagal kirim: tandai belum terkirim supaya run berikutnya mencoba lagi
-        throw new Error(`Telegram: ${r.description || 'gagal mengirim'}`);
-      }
+    return 0;
+  }
+  for (const text of msgs) {
+    const r = await tg('sendMessage', { chat_id: process.env.TELEGRAM_CHAT_ID, text, link_preview_options: { is_disabled: true } });
+    if (!r.ok) {
+      if (keys.length) await redis(['DEL', ...keys]); // gagal kirim: tandai belum terkirim supaya run berikutnya mencoba lagi
+      throw new Error(`Telegram: ${r.description || 'gagal mengirim'}`);
     }
   }
-  return { ...result, notified: msgRows.length, messages: send ? msgs.length : 0 };
+  return msgs.length;
+}
+
+// Notifikasi Akumulasi Belum Naik: lolos 2 kategori atau lebih di atas, sisanya dikelompokkan per kategori.
+const BELUM_GROUPS = [['asing', '🌏 Akumulasi Asing'], ['bandar', '🎯 Bandar 1 net buy besar'], ['pasif', '🟢 Akumulasi Pasif']];
+function buildBelum(rows, dateLabel) {
+  const head = `⏳ Akumulasi Belum Naik: ${dateLabel}`;
+  const line = (r) => `\n#${r.ticker} · Rp${num(r.avgPrice)}` + r.cats.map((c) =>
+    `\n   ${c.name}${c.broker ? ` ${c.broker}` : ''}: ${c.chg >= 0 ? '+' : ''}${num(c.chg, 1)}% dari Rp${num(Math.round(c.base))}`).join('');
+  const multi = rows.filter((r) => r.cats.length > 1).sort((a, b) => b.cats.length - a.cats.length || a.ticker.localeCompare(b.ticker));
+  const parts = [
+    ...(multi.length ? [`\n\n⭐ Lolos 2 kategori atau lebih (${multi.length})`, ...multi.map(line)] : []),
+    ...BELUM_GROUPS.flatMap(([key, title]) => {
+      const one = rows.filter((r) => r.cats.length === 1 && r.cats[0].key === key);
+      return one.length ? [`\n\n${title} (${one.length})`, ...one.map(line)] : [];
+    }),
+  ];
+  const msgs = [];
+  let cur = `${head}\nHarga = Harga Rata-rata Transaksi, dibanding hari pertama periode akumulasi.`;
+  for (const p of parts) {
+    if (cur.length + p.length > 4096) { msgs.push(cur); cur = `${head} (lanjutan)`; }
+    cur += p;
+  }
+  return [...msgs, cur];
+}
+
+async function notifyBelum(rows, last, send, log) {
+  let fresh = rows.flatMap((r) => {
+    const h = r.hits.find((x) => x.id === 'akm_belum');
+    return h ? [{ ...r, cats: h.cats }] : [];
+  });
+  let keys = [];
+  if (send && fresh.length) {
+    // Anti-spam sendiri, terpisah dari tanda alert: Pasif + Masif
+    const res = await redis(...fresh.map((r) => ['SET', `belum:${last}:${r.ticker}`, '1', 'NX', 'EX', 172800]));
+    fresh = fresh.filter((_, k) => res[k] === 'OK');
+    keys = fresh.map((r) => `belum:${last}:${r.ticker}`);
+  }
+  if (!fresh.length) return { notified: 0, messages: 0 };
+  const dateLabel = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }).format(Date.parse(`${last}T02:00:00Z`));
+  return { notified: fresh.length, messages: await sendAll(buildBelum(fresh, dateLabel), send, keys, log) };
 }
 
 if (require.main === module) {
@@ -325,4 +377,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, buildAlerts, bandarOf };
+module.exports = { run, buildAlerts, buildBelum, bandarOf };
